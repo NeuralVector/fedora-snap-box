@@ -41,11 +41,15 @@ RUN cp -a /usr/bin/systemctl /usr/bin/systemctl.orig && \
 # 5. Install snap-confine preload shim and register in /etc/ld.so.preload
 #    Stored at /usr/local/lib64 (immutable fallback) and /var/lib/snapd (visible
 #    inside strict snap sandboxes after pivot_root).
+#    Also provide /etc/snap-container-env so snap-confine detects container
+#    mode without writing /run/systemd/container onto the host's /run/systemd.
 COPY --from=shim-builder /out/snap-container-shim.so /usr/local/lib64/snap-container-shim.so
 COPY --from=shim-builder /out/snap-container-shim.so /var/lib/snapd/snap-container-shim.so
 RUN chmod 0755 /usr/local/lib64/snap-container-shim.so /var/lib/snapd/snap-container-shim.so && \
     echo "/var/lib/snapd/snap-container-shim.so" > /etc/ld.so.preload && \
-    chmod 0644 /etc/ld.so.preload
+    chmod 0644 /etc/ld.so.preload && \
+    printf "podman\n" > /etc/snap-container-env && \
+    chmod 0644 /etc/snap-container-env
 
 # 6. Environment & shell profile defaults
 ENV SYSTEMD_IGNORE_CHROOT=1 \

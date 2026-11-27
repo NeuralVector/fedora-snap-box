@@ -49,14 +49,16 @@ run_in_container_root() {
 
 PLUGS=(
     "btop:system-observe"
-    "btop:physical-memory-observe"
     "btop:mount-observe"
     "btop:hardware-observe"
+    "btop:network-observe"
+    "btop:process-control"
 )
 
 apply_btop() {
     echo "[*] Installing btop snap and connecting telemetry interfaces..."
     run_in_container_root "
+        set -euo pipefail
         if ! snap list btop >/dev/null 2>&1; then
             snap install btop
         else

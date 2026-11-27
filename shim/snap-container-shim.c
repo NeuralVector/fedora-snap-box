@@ -98,6 +98,9 @@ static inline const char *redirect_path(const char *path) {
     if (strcmp(path, "/proc/1/mountinfo") == 0) {
         return "/proc/self/mountinfo";
     }
+    if (strcmp(path, "/run/systemd/container") == 0) {
+        return "/etc/snap-container-env";
+    }
     return path;
 }
 
