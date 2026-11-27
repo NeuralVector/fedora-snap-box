@@ -1,0 +1,10 @@
+# Build / compiled artifacts (compiled inside Containerfile or locally)
+*.so
+*.o
+*.pp.bz2
+
+# Runtime state & temporary files
+.state/
+*.bak
+*.log
+*.tmp
