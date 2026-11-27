@@ -74,9 +74,21 @@ if [ -z "$TARGET_USER" ]; then
 fi
 
 if [ "$PASSWORD_SPECIFIED" = "false" ] && [ -t 0 ]; then
-    read -r -s -p "Enter password for '$TARGET_USER' (leave blank for none): " input_pwd
-    echo ""
-    TARGET_PASSWORD="$input_pwd"
+    while true; do
+        read -r -s -p "Enter password for '$TARGET_USER' (leave blank for none): " input_pwd
+        echo ""
+        if [ -z "$input_pwd" ]; then
+            TARGET_PASSWORD=""
+            break
+        fi
+        read -r -s -p "Confirm password for '$TARGET_USER': " confirm_pwd
+        echo ""
+        if [ "$input_pwd" = "$confirm_pwd" ]; then
+            TARGET_PASSWORD="$input_pwd"
+            break
+        fi
+        echo "Passwords do not match. Please try again." >&2
+    done
 fi
 
 echo "=========================================================="
