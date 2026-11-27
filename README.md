@@ -1,0 +1,83 @@
+# Fedora Snap Box (`fedora-snap-box`)
+
+Reproducible, 100% revertable Podman container setup for running stock Fedora `snapd` and both strict and classic Snap packages on **Fedora Sway Atomic** (or Silverblue / Kinoite) with native host process (`--pid=host`), cgroup (`--cgroupns=host`), network (`--net=host`), IPC (`--ipc=host`), and filesystem (`/mnt/host:rslave`) sharing.
+
+---
+
+## Architecture Overview
+
+Running stock `snap-confine` inside a `--pid=host` container on an Atomic/OSTree host normally fails for two reasons:
+1. **`snap-confine` PID 1 assumptions:** It probes `/proc/1/root/usr/libexec/snapd/snap-confine`, `/proc/1/root/snap`, and calls `setns("/proc/1/ns/mnt")`, pulling the process out of the container onto the host ostree root where `snapd` is not installed.
+2. **Podman cgroup namespace mismatch:** Podman's default `--cgroupns=private` virtualizes `/proc/self/cgroup` to `0::/`, causing `snap-update-ns` to freeze its own process when walking `/sys/fs/cgroup`.
+
+### Core Base Solutions
+| Component | Problem Solved | Implementation |
+| :--- | :--- | :--- |
+| **`snap-confine` Preload Shim** | Allows unmodified Fedora RPM `snapd` + `snap-confine` under `--pid=host` | [`shim/snap-container-shim.c`](shim/snap-container-shim.c) built in [`Containerfile`](Containerfile), synced into `/var/lib/snapd/snap-container-shim.so`, scoped strictly to `snap-confine`/`snap-update-ns`/`snap-discard-ns` via `/etc/ld.so.preload`. |
+| **Aligned Namespaces** | Host process visibility + prevents `snap-update-ns` self-freeze | `--pid=host` + `--cgroupns=host` + `--net=host` + `--ipc=host` + `-v /:/mnt/host:rslave`. |
+| **Kernel SquashFS Mounts** | Fedora Atomic `/sbin` is read-only for `fuse.squashfuse` helpers | Removes `/usr/bin/squashfuse` inside container so `snapd` creates native kernel `squashfs` loop mounts; extracts `snappy.pp.bz2` directly from `snapd-selinux` onto the host. |
+| **Host Systemd Bridge** | Lets container `snapd` & `systemctl` talk to host PID 1 systemd | Wraps `/usr/bin/systemctl` with `SYSTEMD_IGNORE_CHROOT=1` and supervises `snapd` with `SNAPD_STANDBY_WAIT=999999h`. |
+| **RPM OverlayFS Scriptlets** | `dnf` RPM SELinux transitions denied on container overlayfs | `%__transaction_selinux %{nil}` in `/etc/rpm/macros`. |
+| **100% Host Revertability** | Clean teardown restoring pre-setup host state | [`setup.sh`](setup.sh) records pre-existing host state in `/var/lib/fedora-snap-box.state`; [`revert.sh`](revert.sh) restores exact baseline. |
+
+---
+
+## Project Structure (General vs Scenario/App Separation)
+
+```text
+fedora-snap-box/
+├── Containerfile                       # Multi-stage Fedora 45 + shim + stock snapd build
+├── setup.sh                            # General host + container deployment (records manifest)
+├── revert.sh                           # Full 100% host & container revert
+├── shim/
+│   └── snap-container-shim.c           # Scoped LD_PRELOAD shim for snap-confine
+└── scripts/
+    ├── container/                      # Container-internal runtime scripts
+    │   ├── container-init.sh           # Shim sync, /run/user prep, snapd supervisor loop
+    │   └── systemctl-wrapper.sh        # SYSTEMD_IGNORE_CHROOT=1 systemctl wrapper
+    ├── general/                        # General host/container wrappers
+    │   ├── enter-container.sh          # Rootless entry via /run/podman/podman.sock
+    │   └── host-env.sh                 # General host session/desktop env bridge
+    ├── scenarios/                      # Scenario-specific opt-in bridges
+    │   └── snap-host-bridge.sh         # Bridge host D-Bus/systemd-user into a strict snap
+    └── apps/                           # Application-dedicated setup/compat scripts
+        ├── setup-btop-snap.sh          # Install btop snap + telemetry plugs (--undo/--status)
+        └── patch-ruby-snap.sh          # Fedora 45 OpenSSL 3 / CA cert compat for ruby snap
+```
+
+---
+
+## Quickstart
+
+### 1. Deploy Base Container
+```bash
+sudo ./setup.sh -u "$USER"
+```
+*(If your shell hasn't reloaded the `podman` group yet, open a new terminal or run `newgrp podman`.)*
+
+### 2. Enter Container
+```bash
+enter-container
+```
+
+### 3. Optional Application / Scenario Scripts
+* **Install & configure `btop` snap:**
+  ```bash
+  ./scripts/apps/setup-btop-snap.sh --apply
+  enter-container btop
+  ```
+* **Patch classic `ruby` snap on Fedora 45:**
+  ```bash
+  enter-container sudo snap install --classic ruby
+  ./scripts/apps/patch-ruby-snap.sh --apply
+  ```
+* **Bridge host session sockets to a specific strict snap (`uvenv_dev`, etc.):**
+  ```bash
+  ./scripts/scenarios/snap-host-bridge.sh --apply <snap-name>
+  ```
+
+### 4. Full Host Revert (100% Reversible)
+```bash
+sudo ./revert.sh
+```
+Use `--keep-image` to preserve the built Podman image for fast redeployment.
