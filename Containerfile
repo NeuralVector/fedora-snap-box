@@ -54,11 +54,14 @@ RUN chmod 0755 /usr/local/lib64/snap-container-shim.so /var/lib/snapd/snap-conta
 # 6. Environment & shell profile defaults
 ENV SYSTEMD_IGNORE_CHROOT=1 \
     SNAPD_STANDBY_WAIT=999999h \
+    TERMINFO_DIRS="/etc/terminfo:/lib/terminfo:/usr/share/terminfo:/var/lib/snapd/hostfs/usr/share/terminfo:/var/lib/snapd/hostfs/mnt/host/usr/share/terminfo" \
     PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/snap/bin:/var/lib/snapd/snap/bin"
 
 RUN echo 'export PATH="$PATH:/snap/bin:/var/lib/snapd/snap/bin"' > /etc/profile.d/snapd.sh && \
+    echo 'export TERMINFO_DIRS="${TERMINFO_DIRS:-/etc/terminfo:/lib/terminfo:/usr/share/terminfo:/var/lib/snapd/hostfs/usr/share/terminfo:/var/lib/snapd/hostfs/mnt/host/usr/share/terminfo}"' >> /etc/profile.d/snapd.sh && \
     echo '[ -z "$XDG_RUNTIME_DIR" ] && export XDG_RUNTIME_DIR="/run/user/$(id -u)"' > /etc/profile.d/xdg-runtime-dir.sh && \
-    echo 'PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/snap/bin:/var/lib/snapd/snap/bin"' >> /etc/environment
+    echo 'PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/snap/bin:/var/lib/snapd/snap/bin"' >> /etc/environment && \
+    echo 'TERMINFO_DIRS="/etc/terminfo:/lib/terminfo:/usr/share/terminfo:/var/lib/snapd/hostfs/usr/share/terminfo:/var/lib/snapd/hostfs/mnt/host/usr/share/terminfo"' >> /etc/environment
 
 # 7. Container supervisor entrypoint
 COPY scripts/container/container-init.sh /usr/local/bin/container-init

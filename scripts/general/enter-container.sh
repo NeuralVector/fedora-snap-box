@@ -65,6 +65,7 @@ ENV_ARGS=(
     -e "LANG=C.UTF-8"
     -e "LC_ALL=C.UTF-8"
     -e "XDG_RUNTIME_DIR=/run/user/$TARGET_UID"
+    -e "TERMINFO_DIRS=/etc/terminfo:/lib/terminfo:/usr/share/terminfo:/var/lib/snapd/hostfs/usr/share/terminfo:/var/lib/snapd/hostfs/mnt/host/usr/share/terminfo"
 )
 [ -n "${TERM:-}" ] && ENV_ARGS+=(-e "TERM=$TERM")
 [ -n "${COLORTERM:-}" ] && ENV_ARGS+=(-e "COLORTERM=$COLORTERM")
