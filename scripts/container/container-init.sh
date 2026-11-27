@@ -1,0 +1,65 @@
+#!/bin/bash
+set -u
+
+# 1. Sync preload shim into /var/lib/snapd (host-mounted, visible inside snap sandboxes)
+if [ -f /usr/local/lib64/snap-container-shim.so ]; then
+    mkdir -p /var/lib/snapd
+    if [ ! -f /var/lib/snapd/snap-container-shim.so ] || \
+       ! cmp -s /usr/local/lib64/snap-container-shim.so /var/lib/snapd/snap-container-shim.so; then
+        cp /usr/local/lib64/snap-container-shim.so /var/lib/snapd/.snap-container-shim.so.tmp
+        chmod 0755 /var/lib/snapd/.snap-container-shim.so.tmp
+        mv -f /var/lib/snapd/.snap-container-shim.so.tmp /var/lib/snapd/snap-container-shim.so
+    fi
+fi
+
+# 2. Ensure snap-confine private tmp directory exists
+install -d -m 0700 /tmp/snap-private-tmp 2>/dev/null || true
+
+# 3. Ensure /run/user/<uid> directories exist with 0700 permissions
+for u in /home/*; do
+    if [ -d "$u" ]; then
+        uid=$(stat -c '%u' "$u" 2>/dev/null || true)
+        gid=$(stat -c '%g' "$u" 2>/dev/null || true)
+        if [ -n "$uid" ] && [ "$uid" -ge 1000 ]; then
+            mkdir -p "/run/user/$uid"
+            chown "$uid:$gid" "/run/user/$uid"
+            chmod 0700 "/run/user/$uid"
+        fi
+    fi
+done
+
+# 4. Supervise snapd without socket activation idle exit
+STOP_REQUESTED=0
+SNAPD_SUPERVISOR_PID=""
+
+cleanup() {
+    STOP_REQUESTED=1
+    [ -n "$SNAPD_SUPERVISOR_PID" ] && kill "$SNAPD_SUPERVISOR_PID" 2>/dev/null || true
+    exit 0
+}
+trap cleanup TERM INT
+
+(
+    while [ "$STOP_REQUESTED" -eq 0 ]; do
+        if [ -x /snap/snapd/current/usr/libexec/snapd/snapd ]; then
+            SNAPD_BIN="/snap/snapd/current/usr/libexec/snapd/snapd"
+        elif [ -x /usr/libexec/snapd/snapd ]; then
+            SNAPD_BIN="/usr/libexec/snapd/snapd"
+        else
+            sleep 1
+            continue
+        fi
+        SYSTEMD_IGNORE_CHROOT=1 SNAPD_STANDBY_WAIT=999999h "$SNAPD_BIN" &
+        child=$!
+        wait "$child" || true
+        [ "$STOP_REQUESTED" -eq 1 ] && break
+        sleep 1
+    done
+) &
+SNAPD_SUPERVISOR_PID=$!
+
+# Keep container alive cleanly while allowing fast signal handling
+while true; do
+    sleep 3600 &
+    wait $! || true
+done
