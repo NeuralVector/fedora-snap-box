@@ -164,14 +164,17 @@ DirectoryMode=0755
 EOF
 
 systemctl daemon-reload
-systemctl enable --now podman.socket
+systemctl enable podman.socket
+systemctl stop podman.socket 2>/dev/null || true
+chmod 0755 /run/podman 2>/dev/null || true
+systemctl start podman.socket
 
 # Extract snappy SELinux policy module directly from the built Fedora snapd-selinux RPM
-tmp_pp="$(mktemp /tmp/snappy.XXXXXX.pp.bz2)"
-trap 'rm -f "$tmp_pp"' EXIT
-podman run --rm --entrypoint cat "$IMAGE_NAME" /usr/share/selinux/packages/snappy.pp.bz2 > "$tmp_pp"
-semodule -i "$tmp_pp"
-rm -f "$tmp_pp"
+tmp_dir="$(mktemp -d /tmp/snappy-selinux.XXXXXX)"
+trap 'rm -rf "$tmp_dir"' EXIT
+podman run --rm --entrypoint cat "$IMAGE_NAME" /usr/share/selinux/packages/snappy.pp.bz2 > "$tmp_dir/snappy.pp.bz2"
+semodule -i "$tmp_dir/snappy.pp.bz2"
+rm -rf "$tmp_dir"
 trap - EXIT
 echo "    + Host SELinux 'snappy' module installed."
 

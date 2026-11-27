@@ -143,6 +143,9 @@ if [ "$HAD_PODMAN_SOCKET_ENABLED" -eq 0 ]; then
 fi
 if [ "$HAD_PODMAN_SOCKET_ACTIVE" -eq 0 ]; then
     systemctl stop podman.socket 2>/dev/null || true
+else
+    chmod 0700 /run/podman 2>/dev/null || true
+    systemctl restart podman.socket 2>/dev/null || true
 fi
 systemctl daemon-reload
 systemctl reset-failed 2>/dev/null || true
