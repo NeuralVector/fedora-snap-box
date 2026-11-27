@@ -18,7 +18,6 @@ Running stock `snap-confine` inside a `--pid=host` container on an Atomic/OSTree
 | **Kernel SquashFS Mounts** | Fedora Atomic `/sbin` is read-only for `fuse.squashfuse` helpers | Removes `/usr/bin/squashfuse` inside container so `snapd` creates native kernel `squashfs` loop mounts; extracts `snappy.pp.bz2` directly from `snapd-selinux` onto the host. |
 | **Host Systemd Bridge** | Lets container `snapd` & `systemctl` talk to host PID 1 systemd | Wraps `/usr/bin/systemctl` with `SYSTEMD_IGNORE_CHROOT=1` and supervises `snapd` with `SNAPD_STANDBY_WAIT=999999h`. |
 | **RPM OverlayFS Scriptlets** | `dnf` RPM SELinux transitions denied on container overlayfs | `%__transaction_selinux %{nil}` in `/etc/rpm/macros`. |
-| **Snap Terminfo Fallback** | Ubuntu `core22`/`core24` sandboxes lack `foot` / host terminal definitions (`setupterm` error in TUI snaps like `glances`) | Sets `TERMINFO_DIRS` to fall back to `/var/lib/snapd/hostfs/usr/share/terminfo` and `/var/lib/snapd/hostfs/mnt/host/usr/share/terminfo`. |
 | **100% Host Revertability** | Clean teardown restoring pre-setup host state | [`setup.sh`](setup.sh) records pre-existing host state in `/var/lib/fedora-snap-box.state`; [`revert.sh`](revert.sh) restores exact baseline. |
 
 ---
