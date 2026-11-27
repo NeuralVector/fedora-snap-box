@@ -1,0 +1,60 @@
+#!/bin/bash
+# ==============================================================================
+# enter-container.sh - Enter or execute commands inside the Fedora snap container
+#                      without sudo via the Podman system socket
+# ==============================================================================
+set -euo pipefail
+
+CONF_FILE="/etc/fedora-snap-box.conf"
+DEFAULT_CONTAINER="fedora-snap-box"
+DEFAULT_USER="${USER:-anish}"
+
+if [ -f "$CONF_FILE" ]; then
+    # shellcheck source=/dev/null
+    source "$CONF_FILE"
+fi
+
+CONTAINER="${CONTAINER_NAME:-$DEFAULT_CONTAINER}"
+SOCKET="unix:///run/podman/podman.sock"
+TARGET_USER="${CONTAINER_USER:-$DEFAULT_USER}"
+
+# Auto-start container if stopped
+status=$(podman --remote --url "$SOCKET" inspect "$CONTAINER" --format '{{.State.Status}}' 2>/dev/null || true)
+if [ -z "$status" ]; then
+    echo "Error: Container '$CONTAINER' does not exist or socket '$SOCKET' is inaccessible." >&2
+    exit 1
+fi
+if [ "$status" != "running" ]; then
+    podman --remote --url "$SOCKET" start "$CONTAINER" >/dev/null
+fi
+
+TTY_FLAG=""
+[ -t 0 ] && [ -t 1 ] && TTY_FLAG="-t"
+
+WORKDIR="/home/$TARGET_USER"
+[ "$TARGET_USER" = "root" ] && WORKDIR="/root"
+
+TARGET_UID=$(podman --remote --url "$SOCKET" exec "$CONTAINER" id -u "$TARGET_USER" 2>/dev/null || echo 1000)
+
+ENV_ARGS=(
+    -e "LANG=C.UTF-8"
+    -e "LC_ALL=C.UTF-8"
+    -e "XDG_RUNTIME_DIR=/run/user/$TARGET_UID"
+)
+[ -n "${TERM:-}" ] && ENV_ARGS+=(-e "TERM=$TERM")
+[ -n "${COLORTERM:-}" ] && ENV_ARGS+=(-e "COLORTERM=$COLORTERM")
+
+if [ $# -eq 0 ]; then
+    exec podman --remote --url "$SOCKET" exec -i $TTY_FLAG \
+        --user "$TARGET_USER" \
+        --workdir "$WORKDIR" \
+        "${ENV_ARGS[@]}" \
+        "$CONTAINER" bash -l
+else
+    exec podman --remote --url "$SOCKET" exec -i $TTY_FLAG \
+        --user "$TARGET_USER" \
+        --workdir "$WORKDIR" \
+        "${ENV_ARGS[@]}" \
+        -e "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/snap/bin:/var/lib/snapd/snap/bin" \
+        "$CONTAINER" "$@"
+fi
