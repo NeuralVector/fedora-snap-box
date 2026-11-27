@@ -17,6 +17,7 @@ PASSWORD_SPECIFIED=false
 REBUILD_IMAGE=true
 FRESH_SNAPD=false
 INSTALL_HOST_WRAPPERS=true
+START_ON_SETUP=false
 
 usage() {
     cat << EOF
@@ -30,6 +31,7 @@ Options:
   --no-rebuild                 Skip rebuilding image if it already exists
   --fresh-snapd                Clear existing host /var/lib/snapd before setup (if unmounted)
   --no-host-wrappers           Skip installing /usr/local/bin/{enter-container,host-env}
+  --start                      Leave container running after setup (default: stopped, starts on demand)
   -h, --help                   Display this help message
 EOF
     exit 0
@@ -44,6 +46,7 @@ while [[ $# -gt 0 ]]; do
         --no-rebuild)           REBUILD_IMAGE=false; shift ;;
         --fresh-snapd)          FRESH_SNAPD=true; shift ;;
         --no-host-wrappers)     INSTALL_HOST_WRAPPERS=false; shift ;;
+        --start)                START_ON_SETUP=true; shift ;;
         -h|--help)              usage ;;
         *) echo "Error: Unknown argument: $1" >&2; usage ;;
     esac
@@ -283,8 +286,18 @@ if [ "$HOST_USER" != "root" ] && id "$HOST_USER" >/dev/null 2>&1; then
     ' 2>/dev/null || true
 fi
 
+if [ "$START_ON_SETUP" = "false" ]; then
+    echo "[*] Stopping '$CONTAINER_NAME' so it runs strictly on demand..."
+    podman stop "$CONTAINER_NAME" >/dev/null
+    CONTAINER_MODE="on-demand (stopped until enter-container is invoked)"
+else
+    CONTAINER_MODE="running (--start specified; --restart=no on reboot)"
+fi
+
 echo "=========================================================="
 echo " Setup Complete!"
-echo " Enter container : enter-container"
+echo " Container mode  : $CONTAINER_MODE"
+echo " Enter / start   : enter-container"
+echo " Stop container  : enter-container --stop"
 echo " Full revert     : sudo $SCRIPT_DIR/revert.sh"
 echo "=========================================================="

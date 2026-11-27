@@ -18,7 +18,25 @@ CONTAINER="${CONTAINER_NAME:-$DEFAULT_CONTAINER}"
 SOCKET="unix:///run/podman/podman.sock"
 TARGET_USER="${CONTAINER_USER:-$DEFAULT_USER}"
 
-# Auto-start container if stopped
+case "${1:-}" in
+    --status)
+        status=$(podman --remote --url "$SOCKET" inspect "$CONTAINER" --format '{{.State.Status}}' 2>/dev/null || echo "missing")
+        echo "Container '$CONTAINER': $status"
+        exit 0
+        ;;
+    --stop)
+        status=$(podman --remote --url "$SOCKET" inspect "$CONTAINER" --format '{{.State.Status}}' 2>/dev/null || true)
+        if [ "$status" = "running" ]; then
+            podman --remote --url "$SOCKET" stop "$CONTAINER" >/dev/null
+            echo "Stopped '$CONTAINER'."
+        else
+            echo "Container '$CONTAINER' is not running (${status:-missing})."
+        fi
+        exit 0
+        ;;
+esac
+
+# Auto-start container on demand if stopped
 status=$(podman --remote --url "$SOCKET" inspect "$CONTAINER" --format '{{.State.Status}}' 2>/dev/null || true)
 if [ -z "$status" ]; then
     echo "Error: Container '$CONTAINER' does not exist or socket '$SOCKET' is inaccessible." >&2
@@ -26,6 +44,13 @@ if [ -z "$status" ]; then
 fi
 if [ "$status" != "running" ]; then
     podman --remote --url "$SOCKET" start "$CONTAINER" >/dev/null
+    # Wait briefly for container-init to bring up snapd socket on cold start
+    podman --remote --url "$SOCKET" exec "$CONTAINER" bash -c '
+        for _ in $(seq 1 30); do
+            [ -S /run/snapd.socket ] && break
+            sleep 0.1
+        done
+    ' 2>/dev/null || true
 fi
 
 TTY_FLAG=""

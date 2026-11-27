@@ -49,15 +49,18 @@ fedora-snap-box/
 
 ## Quickstart
 
-### 1. Deploy Base Container
+### 1. Deploy Base Container (On-Demand Mode)
 ```bash
 sudo ./setup.sh -u "$USER"
 ```
+By default, [`setup.sh`](setup.sh) provisions the container with `--restart=no` and stops it afterward so it never runs on boot or idles unnecessarily. Pass `--start` if you want it left running immediately after setup.
 *(If your shell hasn't reloaded the `podman` group yet, open a new terminal or run `newgrp podman`.)*
 
-### 2. Enter Container
+### 2. Start & Enter On Demand
 ```bash
-enter-container
+enter-container            # Auto-starts container if stopped, waits for snapd, opens shell
+enter-container --status   # Check running/stopped status without sudo
+enter-container --stop     # Stop container cleanly when finished (no sudo)
 ```
 
 ### 3. Optional Application / Scenario Scripts
