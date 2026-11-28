@@ -17,6 +17,9 @@ HAD_PODMAN_SOCKET_DROPIN=0
 HAD_SNAPPY_SELINUX=0
 HAD_VAR_LIB_SNAPD=0
 HAD_ROOT_SOCKET_CONN=0
+HAD_SHUTDOWN_UNIT=0
+HAD_LIBPOD_CONMON_DROPIN=0
+HAD_LIBPOD_DROPIN=0
 
 CONTAINER_NAME="fedora-snap-box"
 IMAGE_NAME="localhost/fedora-snap-box:45"
@@ -134,7 +137,20 @@ if [ "$HAD_SNAPPY_SELINUX" -eq 0 ] && semodule -l 2>/dev/null | grep -q "^snappy
     semodule -r snappy 2>/dev/null || true
 fi
 
-# 9. Revert Podman socket drop-in & unit state
+# 9. Revert graceful shutdown unit, scope drop-ins, and Podman socket overrides
+if [ "$HAD_LIBPOD_CONMON_DROPIN" -eq 0 ]; then
+    rm -f /etc/systemd/system/libpod-conmon-.scope.d/10-stop-order.conf
+    rmdir /etc/systemd/system/libpod-conmon-.scope.d 2>/dev/null || true
+fi
+if [ "$HAD_LIBPOD_DROPIN" -eq 0 ]; then
+    rm -f /etc/systemd/system/libpod-.scope.d/10-stop-order.conf
+    rmdir /etc/systemd/system/libpod-.scope.d 2>/dev/null || true
+fi
+if [ "$HAD_SHUTDOWN_UNIT" -eq 0 ] && [ -f /etc/systemd/system/fedora-snap-box-shutdown.service ]; then
+    systemctl disable --now fedora-snap-box-shutdown.service 2>/dev/null || true
+    rm -f /etc/systemd/system/fedora-snap-box-shutdown.service
+fi
+
 if [ "$HAD_PODMAN_SOCKET_DROPIN" -eq 0 ]; then
     rm -rf /etc/systemd/system/podman.socket.d
 fi

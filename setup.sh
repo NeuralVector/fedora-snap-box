@@ -129,6 +129,15 @@ if [ ! -f "$STATE_FILE" ]; then
         su - "$HOST_USER" -c 'podman system connection list --format "{{.Name}}" 2>/dev/null' | grep -qx "root-socket" && HAD_ROOT_SOCKET_CONN=1 || true
     fi
 
+    HAD_SHUTDOWN_UNIT=0
+    [ -f /etc/systemd/system/fedora-snap-box-shutdown.service ] && HAD_SHUTDOWN_UNIT=1 || true
+
+    HAD_LIBPOD_CONMON_DROPIN=0
+    [ -f /etc/systemd/system/libpod-conmon-.scope.d/10-stop-order.conf ] && HAD_LIBPOD_CONMON_DROPIN=1 || true
+
+    HAD_LIBPOD_DROPIN=0
+    [ -f /etc/systemd/system/libpod-.scope.d/10-stop-order.conf ] && HAD_LIBPOD_DROPIN=1 || true
+
     if [ "$FRESH_SNAPD" = "true" ]; then
         HAD_VAR_LIB_SNAPD=0
     fi
@@ -142,6 +151,9 @@ HAD_PODMAN_SOCKET_DROPIN=$HAD_PODMAN_SOCKET_DROPIN
 HAD_SNAPPY_SELINUX=$HAD_SNAPPY_SELINUX
 HAD_VAR_LIB_SNAPD=$HAD_VAR_LIB_SNAPD
 HAD_ROOT_SOCKET_CONN=$HAD_ROOT_SOCKET_CONN
+HAD_SHUTDOWN_UNIT=$HAD_SHUTDOWN_UNIT
+HAD_LIBPOD_CONMON_DROPIN=$HAD_LIBPOD_CONMON_DROPIN
+HAD_LIBPOD_DROPIN=$HAD_LIBPOD_DROPIN
 CONTAINER_NAME="$CONTAINER_NAME"
 IMAGE_NAME="$IMAGE_NAME"
 HOST_USER="$HOST_USER"
@@ -183,6 +195,38 @@ systemctl enable podman.socket
 systemctl stop podman.socket 2>/dev/null || true
 chmod 0755 /run/podman 2>/dev/null || true
 systemctl start podman.socket
+
+# Install shutdown-ordering unit so systemd stops the container cleanly BEFORE
+# sending SIGTERM to libpod-conmon-*.scope on host reboot/shutdown (avoids 45s wait)
+cat << EOF > /etc/systemd/system/fedora-snap-box-shutdown.service
+[Unit]
+Description=Stop $CONTAINER_NAME cleanly before libpod-conmon scope shutdown
+DefaultDependencies=yes
+After=local-fs.target systemd-journald.service dbus.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+ExecStop=-/usr/bin/podman stop --ignore -t 5 "$CONTAINER_NAME"
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+mkdir -p /etc/systemd/system/libpod-conmon-.scope.d /etc/systemd/system/libpod-.scope.d
+cat << 'EOF' > /etc/systemd/system/libpod-conmon-.scope.d/10-stop-order.conf
+[Unit]
+After=fedora-snap-box-shutdown.service
+EOF
+cat << 'EOF' > /etc/systemd/system/libpod-.scope.d/10-stop-order.conf
+[Unit]
+After=fedora-snap-box-shutdown.service
+EOF
+
+systemctl daemon-reload
+systemctl enable --now fedora-snap-box-shutdown.service
+echo "    + Installed graceful shutdown ordering unit (fedora-snap-box-shutdown.service)."
 
 # Extract snappy SELinux policy module directly from the built Fedora snapd-selinux RPM
 tmp_dir="$(mktemp -d /tmp/snappy-selinux.XXXXXX)"
