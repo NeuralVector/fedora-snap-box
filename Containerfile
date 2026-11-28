@@ -1,74 +1,57 @@
 # ==============================================================================
-# Stage 1: Build the hardened LD_PRELOAD shim for snap-confine
-# ==============================================================================
-FROM registry.fedoraproject.org/fedora:45 AS shim-builder
-
-RUN dnf install -y gcc glibc-devel && \
-    dnf clean all
-
-COPY shim/snap-container-shim.c /src/snap-container-shim.c
-RUN mkdir -p /out && \
-    gcc -shared -fPIC -O2 -Wall -Wextra -Werror \
-        /src/snap-container-shim.c -o /out/snap-container-shim.so -ldl && \
-    chmod 0755 /out/snap-container-shim.so
-
-# ==============================================================================
-# Stage 2: Runtime Fedora 45 container with stock snapd + base fixes
+# Fedora 45 Snap Box Image - Stock snapd + LD_PRELOAD shim + host portal tools
 # ==============================================================================
 FROM registry.fedoraproject.org/fedora:45
 
-# Core runtime packages (default mirrors PREINSTALLED_PACKAGES in setup.sh)
 ARG PREINSTALLED_PACKAGES="snapd openssh-clients sudo procps-ng which flatpak-xdg-utils wl-clipboard ncurses"
-RUN dnf install -y $PREINSTALLED_PACKAGES && \
-    dnf clean all
 
-# Route xdg-open through flatpak-xdg-open -> host xdg-desktop-portal
-# Keep /usr/local/bin/xdg-open too so dnf upgrades to xdg-utils cannot override PATH
-RUN if [ -x /usr/bin/flatpak-xdg-open ]; then \
+ENV SYSTEMD_IGNORE_CHROOT=1 \
+    SNAPD_STANDBY_WAIT=999999h \
+    PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/snap/bin:/var/lib/snapd/snap/bin"
+
+COPY shim/snap-container-shim.c /tmp/snap-container-shim.c
+
+# Single DNF phase: install runtime packages + temporary compiler deps, compile
+# snap-container-shim.so, strip temporary compiler deps, and set base symlinks.
+RUN BUILD_DEPS="" && \
+    for pkg in gcc glibc-devel; do \
+        case " $PREINSTALLED_PACKAGES " in \
+            *" $pkg "*) ;; \
+            *) rpm -q "$pkg" >/dev/null 2>&1 || BUILD_DEPS="$BUILD_DEPS $pkg" ;; \
+        esac; \
+    done && \
+    dnf install -y $PREINSTALLED_PACKAGES $BUILD_DEPS && \
+    mkdir -p /usr/local/lib64 /var/lib/snapd && \
+    gcc -shared -fPIC -O2 -Wall -Wextra -Werror \
+        /tmp/snap-container-shim.c -o /usr/local/lib64/snap-container-shim.so -ldl && \
+    install -m 0755 /usr/local/lib64/snap-container-shim.so /var/lib/snapd/snap-container-shim.so && \
+    chmod 0755 /usr/local/lib64/snap-container-shim.so && \
+    rm -f /tmp/snap-container-shim.c && \
+    if [ -n "$BUILD_DEPS" ]; then dnf remove -y $BUILD_DEPS; fi && \
+    dnf clean all && \
+    ln -sf /var/lib/snapd/snap /snap && \
+    rm -f /usr/bin/squashfuse && \
+    if [ -x /usr/bin/flatpak-xdg-open ]; then \
         ln -sf /usr/bin/flatpak-xdg-open /usr/local/bin/xdg-open && \
         ln -sf /usr/bin/flatpak-xdg-open /usr/bin/xdg-open; \
     fi
 
-# 1. Standard /snap symlink expected by classic and strict snaps
-RUN ln -s /var/lib/snapd/snap /snap
-
-# 2. Prevent RPM SELinux scriptlet failures inside container overlayfs
-RUN mkdir -p /etc/rpm && \
-    echo "%__transaction_selinux %{nil}" >> /etc/rpm/macros
-
-# 3. Remove squashfuse so snapd emits native kernel squashfs mount units
-#    (Fedora Atomic host /sbin is immutable; host kernel mounts squashfs directly)
-RUN rm -f /usr/bin/squashfuse
-
-# 4. Wrap systemctl with SYSTEMD_IGNORE_CHROOT=1 for host systemd communication
+# Preserve stock systemctl and wrap it with SYSTEMD_IGNORE_CHROOT=1
 COPY scripts/container/systemctl-wrapper.sh /usr/local/sbin/systemctl-wrapper.sh
 RUN cp -a /usr/bin/systemctl /usr/bin/systemctl.orig && \
     install -m 0755 /usr/local/sbin/systemctl-wrapper.sh /usr/bin/systemctl && \
     rm -f /usr/local/sbin/systemctl-wrapper.sh
 
-# 5. Install snap-confine preload shim and register in /etc/ld.so.preload
-#    Stored at /usr/local/lib64 (immutable fallback) and /var/lib/snapd (visible
-#    inside strict snap sandboxes after pivot_root).
-#    Also provide /etc/snap-container-env so snap-confine detects container
-#    mode without writing /run/systemd/container onto the host's /run/systemd.
-COPY --from=shim-builder /out/snap-container-shim.so /usr/local/lib64/snap-container-shim.so
-COPY --from=shim-builder /out/snap-container-shim.so /var/lib/snapd/snap-container-shim.so
-RUN chmod 0755 /usr/local/lib64/snap-container-shim.so /var/lib/snapd/snap-container-shim.so && \
-    echo "/var/lib/snapd/snap-container-shim.so" > /etc/ld.so.preload && \
-    chmod 0644 /etc/ld.so.preload && \
-    printf "podman\n" > /etc/snap-container-env && \
-    chmod 0644 /etc/snap-container-env
+# Static container configuration (/etc/environment, /etc/ld.so.preload,
+# /etc/snap-container-env, /etc/profile.d/*, /etc/rpm/*, /etc/sudoers.d/*, SELinux)
+COPY --chown=root:root files/container/ /
+RUN chmod 0644 /etc/environment /etc/ld.so.preload /etc/snap-container-env \
+               /etc/profile.d/snapd.sh /etc/profile.d/xdg-runtime-dir.sh \
+               /etc/rpm/macros.snap-box \
+               /etc/selinux/targeted/contexts/files/file_contexts.local && \
+    chmod 0440 /etc/sudoers.d/99-wheel-nopasswd
 
-# 6. Environment & shell profile defaults
-ENV SYSTEMD_IGNORE_CHROOT=1 \
-    SNAPD_STANDBY_WAIT=999999h \
-    PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/snap/bin:/var/lib/snapd/snap/bin"
-
-RUN echo 'export PATH="$PATH:/snap/bin:/var/lib/snapd/snap/bin"' > /etc/profile.d/snapd.sh && \
-    echo '[ -z "$XDG_RUNTIME_DIR" ] && export XDG_RUNTIME_DIR="/run/user/$(id -u)"' > /etc/profile.d/xdg-runtime-dir.sh && \
-    echo 'PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/snap/bin:/var/lib/snapd/snap/bin"' >> /etc/environment
-
-# 7. Container supervisor entrypoint
+# Container supervisor entrypoint
 COPY scripts/container/container-init.sh /usr/local/bin/container-init
 RUN chmod 0755 /usr/local/bin/container-init
 

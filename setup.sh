@@ -1,11 +1,12 @@
 #!/bin/bash
 # ==============================================================================
-# setup.sh - Reproducible, 100% revertable deployment of Fedora Snap Container
-#            sharing host PID, Cgroup, Network, and Systemd namespaces
+# setup.sh - Reproducible, 100% revertable deployment of Fedora Snap Box
+#            sharing host PID, cgroup, network, IPC, and XDG_RUNTIME_DIR
 # ==============================================================================
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+HOST_FILES_DIR="$SCRIPT_DIR/files/host"
 STATE_FILE="/var/lib/fedora-snap-box.state"
 CONF_FILE="/etc/fedora-snap-box.conf"
 
@@ -49,123 +50,104 @@ EOF
     exit 0
 }
 
-while [[ $# -gt 0 ]]; do
-    case "$1" in
-        -u|--user)              TARGET_USER="$2"; shift 2 ;;
-        -p|--password)          TARGET_PASSWORD="$2"; PASSWORD_SPECIFIED=true; shift 2 ;;
-        -c|--container-name)    CONTAINER_NAME="$2"; shift 2 ;;
-        -i|--image-name)        IMAGE_NAME="$2"; shift 2 ;;
-        --no-rebuild)           REBUILD_IMAGE=false; shift ;;
-        --fresh-snapd)          FRESH_SNAPD=true; shift ;;
-        --no-host-wrappers)     INSTALL_HOST_WRAPPERS=false; shift ;;
-        --start)                START_ON_SETUP=true; shift ;;
-        -h|--help)              usage ;;
-        *) echo "Error: Unknown argument: $1" >&2; usage ;;
-    esac
-done
-
-if [ "$(id -u)" -ne 0 ]; then
-    echo "Error: Run as root (e.g. sudo $0)." >&2
-    exit 1
-fi
-
-HOST_USER="${SUDO_USER:-$USER}"
-if [ "$HOST_USER" = "root" ]; then
-    HOST_USER=$(awk -F: '$3 >= 1000 && $3 < 60000 {print $1; exit}' /etc/passwd || echo "root")
-fi
-HOST_UID=$(id -u "$HOST_USER" 2>/dev/null || echo "1000")
-HOST_GID=$(id -g "$HOST_USER" 2>/dev/null || echo "1000")
-
-if [ -z "$TARGET_USER" ]; then
-    if [ -t 0 ]; then
-        read -r -p "Enter username for container user [default: $HOST_USER]: " input_user
-        TARGET_USER="${input_user:-$HOST_USER}"
-    else
-        TARGET_USER="$HOST_USER"
-    fi
-fi
-
-if [ "$PASSWORD_SPECIFIED" = "false" ] && [ -t 0 ]; then
-    while true; do
-        read -r -s -p "Enter password for '$TARGET_USER' (leave blank for none): " input_pwd
-        echo ""
-        if [ -z "$input_pwd" ]; then
-            TARGET_PASSWORD=""
-            break
-        fi
-        read -r -s -p "Confirm password for '$TARGET_USER': " confirm_pwd
-        echo ""
-        if [ "$input_pwd" = "$confirm_pwd" ]; then
-            TARGET_PASSWORD="$input_pwd"
-            break
-        fi
-        echo "Passwords do not match. Please try again." >&2
+parse_args() {
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -u|--user)              TARGET_USER="$2"; shift 2 ;;
+            -p|--password)          TARGET_PASSWORD="$2"; PASSWORD_SPECIFIED=true; shift 2 ;;
+            -c|--container-name)    CONTAINER_NAME="$2"; shift 2 ;;
+            -i|--image-name)        IMAGE_NAME="$2"; shift 2 ;;
+            --no-rebuild)           REBUILD_IMAGE=false; shift ;;
+            --fresh-snapd)          FRESH_SNAPD=true; shift ;;
+            --no-host-wrappers)     INSTALL_HOST_WRAPPERS=false; shift ;;
+            --start)                START_ON_SETUP=true; shift ;;
+            -h|--help)              usage ;;
+            *) echo "Error: Unknown argument: $1" >&2; usage ;;
+        esac
     done
-fi
+}
 
-echo "=========================================================="
-echo " Fedora Snap Container Deployment"
-echo " Container Name : $CONTAINER_NAME"
-echo " Image Name     : $IMAGE_NAME"
-echo " Host User      : $HOST_USER (UID: $HOST_UID, GID: $HOST_GID)"
-echo " Target User    : $TARGET_USER"
-echo "=========================================================="
+require_root() {
+    if [ "$(id -u)" -ne 0 ]; then
+        echo "Error: Run as root (e.g. sudo $0)." >&2
+        exit 1
+    fi
+}
 
-# ------------------------------------------------------------------------------
-# 1. Record Pre-Setup Host State (only on first setup, never overwrite on re-run)
-# ------------------------------------------------------------------------------
-if [ ! -f "$STATE_FILE" ]; then
-    HAD_PODMAN_GROUP=0
-    grep -q "^podman:" /etc/group && HAD_PODMAN_GROUP=1 || true
+resolve_host_identity() {
+    HOST_USER="${SUDO_USER:-$USER}"
+    if [ "$HOST_USER" = "root" ]; then
+        HOST_USER=$(awk -F: '$3 >= 1000 && $3 < 60000 {print $1; exit}' /etc/passwd || echo "root")
+    fi
+    HOST_UID=$(id -u "$HOST_USER" 2>/dev/null || echo "1000")
+    HOST_GID=$(id -g "$HOST_USER" 2>/dev/null || echo "1000")
+}
 
-    HAD_USER_IN_PODMAN=0
-    id -nG "$HOST_USER" 2>/dev/null | grep -qw "podman" && HAD_USER_IN_PODMAN=1 || true
+prompt_target_user() {
+    if [ -z "$TARGET_USER" ]; then
+        if [ -t 0 ]; then
+            read -r -p "Enter username for container user [default: $HOST_USER]: " input_user
+            TARGET_USER="${input_user:-$HOST_USER}"
+        else
+            TARGET_USER="$HOST_USER"
+        fi
+    fi
 
-    HAD_PODMAN_SOCKET_ENABLED=0
-    systemctl is-enabled podman.socket >/dev/null 2>&1 && HAD_PODMAN_SOCKET_ENABLED=1 || true
+    if [ "$PASSWORD_SPECIFIED" = "false" ] && [ -t 0 ]; then
+        while true; do
+            read -r -s -p "Enter password for '$TARGET_USER' (leave blank for none): " input_pwd
+            echo ""
+            if [ -z "$input_pwd" ]; then
+                TARGET_PASSWORD=""
+                break
+            fi
+            read -r -s -p "Confirm password for '$TARGET_USER': " confirm_pwd
+            echo ""
+            if [ "$input_pwd" = "$confirm_pwd" ]; then
+                TARGET_PASSWORD="$input_pwd"
+                break
+            fi
+            echo "Passwords do not match. Please try again." >&2
+        done
+    fi
+}
 
-    HAD_PODMAN_SOCKET_ACTIVE=0
-    systemctl is-active podman.socket >/dev/null 2>&1 && HAD_PODMAN_SOCKET_ACTIVE=1 || true
+record_host_state() {
+    # Only record pre-setup baseline on first run so re-runs never lose original state
+    [ -f "$STATE_FILE" ] && return 0
 
-    HAD_PODMAN_SOCKET_DROPIN=0
-    [ -d /etc/systemd/system/podman.socket.d ] && HAD_PODMAN_SOCKET_DROPIN=1 || true
+    local had_podman_group=0 had_user_in_podman=0
+    local had_socket_enabled=0 had_socket_active=0 had_socket_dropin=0
+    local had_snappy_selinux=0 had_var_lib_snapd=0 had_root_socket_conn=0
+    local had_shutdown_unit=0 had_conmon_dropin=0 had_libpod_dropin=0
 
-    HAD_SNAPPY_SELINUX=0
-    semodule -l 2>/dev/null | grep -q "^snappy" && HAD_SNAPPY_SELINUX=1 || true
-
-    HAD_VAR_LIB_SNAPD=0
-    [ -d /var/lib/snapd ] && HAD_VAR_LIB_SNAPD=1 || true
-
-    HAD_ROOT_SOCKET_CONN=0
+    grep -q "^podman:" /etc/group && had_podman_group=1 || true
+    id -nG "$HOST_USER" 2>/dev/null | grep -qw "podman" && had_user_in_podman=1 || true
+    systemctl is-enabled podman.socket >/dev/null 2>&1 && had_socket_enabled=1 || true
+    systemctl is-active podman.socket >/dev/null 2>&1 && had_socket_active=1 || true
+    [ -d /etc/systemd/system/podman.socket.d ] && had_socket_dropin=1 || true
+    semodule -l 2>/dev/null | grep -q "^snappy" && had_snappy_selinux=1 || true
+    [ -d /var/lib/snapd ] && [ "$FRESH_SNAPD" = "false" ] && had_var_lib_snapd=1 || true
     if [ "$HOST_USER" != "root" ]; then
-        su - "$HOST_USER" -c 'podman system connection list --format "{{.Name}}" 2>/dev/null' | grep -qx "root-socket" && HAD_ROOT_SOCKET_CONN=1 || true
+        su - "$HOST_USER" -c 'podman system connection list --format "{{.Name}}" 2>/dev/null' \
+            | grep -qx "root-socket" && had_root_socket_conn=1 || true
     fi
-
-    HAD_SHUTDOWN_UNIT=0
-    [ -f /etc/systemd/system/fedora-snap-box-shutdown.service ] && HAD_SHUTDOWN_UNIT=1 || true
-
-    HAD_LIBPOD_CONMON_DROPIN=0
-    [ -f /etc/systemd/system/libpod-conmon-.scope.d/10-stop-order.conf ] && HAD_LIBPOD_CONMON_DROPIN=1 || true
-
-    HAD_LIBPOD_DROPIN=0
-    [ -f /etc/systemd/system/libpod-.scope.d/10-stop-order.conf ] && HAD_LIBPOD_DROPIN=1 || true
-
-    if [ "$FRESH_SNAPD" = "true" ]; then
-        HAD_VAR_LIB_SNAPD=0
-    fi
+    [ -f /etc/systemd/system/fedora-snap-box-shutdown.service ] && had_shutdown_unit=1 || true
+    [ -f /etc/systemd/system/libpod-conmon-.scope.d/10-stop-order.conf ] && had_conmon_dropin=1 || true
+    [ -f /etc/systemd/system/libpod-.scope.d/10-stop-order.conf ] && had_libpod_dropin=1 || true
 
     cat << EOF > "$STATE_FILE"
-HAD_PODMAN_GROUP=$HAD_PODMAN_GROUP
-HAD_USER_IN_PODMAN=$HAD_USER_IN_PODMAN
-HAD_PODMAN_SOCKET_ENABLED=$HAD_PODMAN_SOCKET_ENABLED
-HAD_PODMAN_SOCKET_ACTIVE=$HAD_PODMAN_SOCKET_ACTIVE
-HAD_PODMAN_SOCKET_DROPIN=$HAD_PODMAN_SOCKET_DROPIN
-HAD_SNAPPY_SELINUX=$HAD_SNAPPY_SELINUX
-HAD_VAR_LIB_SNAPD=$HAD_VAR_LIB_SNAPD
-HAD_ROOT_SOCKET_CONN=$HAD_ROOT_SOCKET_CONN
-HAD_SHUTDOWN_UNIT=$HAD_SHUTDOWN_UNIT
-HAD_LIBPOD_CONMON_DROPIN=$HAD_LIBPOD_CONMON_DROPIN
-HAD_LIBPOD_DROPIN=$HAD_LIBPOD_DROPIN
+HAD_PODMAN_GROUP=$had_podman_group
+HAD_USER_IN_PODMAN=$had_user_in_podman
+HAD_PODMAN_SOCKET_ENABLED=$had_socket_enabled
+HAD_PODMAN_SOCKET_ACTIVE=$had_socket_active
+HAD_PODMAN_SOCKET_DROPIN=$had_socket_dropin
+HAD_SNAPPY_SELINUX=$had_snappy_selinux
+HAD_VAR_LIB_SNAPD=$had_var_lib_snapd
+HAD_ROOT_SOCKET_CONN=$had_root_socket_conn
+HAD_SHUTDOWN_UNIT=$had_shutdown_unit
+HAD_LIBPOD_CONMON_DROPIN=$had_conmon_dropin
+HAD_LIBPOD_DROPIN=$had_libpod_dropin
 CONTAINER_NAME="$CONTAINER_NAME"
 IMAGE_NAME="$IMAGE_NAME"
 HOST_USER="$HOST_USER"
@@ -173,218 +155,186 @@ TARGET_USER="$TARGET_USER"
 EOF
     chmod 0600 "$STATE_FILE"
     echo "[*] Recorded initial host state manifest at $STATE_FILE"
-fi
+}
 
-# ------------------------------------------------------------------------------
-# 2. Build Container Image (includes shim compilation + stock snapd)
-# ------------------------------------------------------------------------------
-if [ "$REBUILD_IMAGE" = "true" ] || ! podman image exists "$IMAGE_NAME" 2>/dev/null; then
-    echo "[*] Building container image '$IMAGE_NAME'..."
-    podman build \
-        --build-arg "PREINSTALLED_PACKAGES=${PREINSTALLED_PACKAGES[*]}" \
-        -t "$IMAGE_NAME" -f "$SCRIPT_DIR/Containerfile" "$SCRIPT_DIR"
-else
-    echo "[*] Using existing image '$IMAGE_NAME'."
-fi
-
-# ------------------------------------------------------------------------------
-# 3. Host Configuration (Podman Socket, Group, SELinux Module)
-# ------------------------------------------------------------------------------
-echo "[*] Configuring host Podman access and SELinux snappy policy..."
-groupadd -f podman
-if id "$HOST_USER" >/dev/null 2>&1; then
-    usermod -aG podman "$HOST_USER"
-fi
-
-mkdir -p /etc/systemd/system/podman.socket.d
-cat << 'EOF' > /etc/systemd/system/podman.socket.d/override.conf
-[Socket]
-SocketMode=0660
-SocketGroup=podman
-DirectoryMode=0755
-EOF
-
-systemctl daemon-reload
-systemctl enable podman.socket
-systemctl stop podman.socket 2>/dev/null || true
-chmod 0755 /run/podman 2>/dev/null || true
-systemctl start podman.socket
-
-# Install shutdown-ordering unit so systemd stops the container cleanly BEFORE
-# sending SIGTERM to libpod-conmon-*.scope on host reboot/shutdown (avoids 45s wait)
-cat << EOF > /etc/systemd/system/fedora-snap-box-shutdown.service
-[Unit]
-Description=Stop $CONTAINER_NAME cleanly before libpod-conmon scope shutdown
-DefaultDependencies=yes
-After=local-fs.target systemd-journald.service dbus.service
-
-[Service]
-Type=oneshot
-RemainAfterExit=yes
-ExecStart=/bin/true
-ExecStop=-/usr/bin/podman stop --ignore -t 5 "$CONTAINER_NAME"
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
-mkdir -p /etc/systemd/system/libpod-conmon-.scope.d /etc/systemd/system/libpod-.scope.d
-cat << 'EOF' > /etc/systemd/system/libpod-conmon-.scope.d/10-stop-order.conf
-[Unit]
-After=fedora-snap-box-shutdown.service
-EOF
-cat << 'EOF' > /etc/systemd/system/libpod-.scope.d/10-stop-order.conf
-[Unit]
-After=fedora-snap-box-shutdown.service
-EOF
-
-systemctl daemon-reload
-systemctl enable --now fedora-snap-box-shutdown.service
-echo "    + Installed graceful shutdown ordering unit (fedora-snap-box-shutdown.service)."
-
-# Extract snappy SELinux policy module directly from the built Fedora snapd-selinux RPM
-tmp_dir="$(mktemp -d /tmp/snappy-selinux.XXXXXX)"
-trap 'rm -rf "$tmp_dir"' EXIT
-podman run --rm --entrypoint cat "$IMAGE_NAME" /usr/share/selinux/packages/snappy.pp.bz2 > "$tmp_dir/snappy.pp.bz2"
-semodule -i "$tmp_dir/snappy.pp.bz2"
-rm -rf "$tmp_dir"
-trap - EXIT
-echo "    + Host SELinux 'snappy' module installed."
-
-# ------------------------------------------------------------------------------
-# 4. Prepare /var/lib/snapd & Deploy Container
-# ------------------------------------------------------------------------------
-if [ "$FRESH_SNAPD" = "true" ] && [ -d /var/lib/snapd ]; then
-    if mount | grep -q "/var/lib/snapd"; then
-        echo "Error: Active snap mounts exist under /var/lib/snapd; run revert.sh first." >&2
-        exit 1
+build_image() {
+    if [ "$REBUILD_IMAGE" = "true" ] || ! podman image exists "$IMAGE_NAME" 2>/dev/null; then
+        echo "[*] Building container image '$IMAGE_NAME'..."
+        podman build \
+            --build-arg "PREINSTALLED_PACKAGES=${PREINSTALLED_PACKAGES[*]}" \
+            -t "$IMAGE_NAME" -f "$SCRIPT_DIR/Containerfile" "$SCRIPT_DIR"
+    else
+        echo "[*] Using existing image '$IMAGE_NAME'."
     fi
-    echo "[*] Clearing stale /var/lib/snapd for a clean start..."
-    rm -rf /var/lib/snapd
-fi
+}
 
-mkdir -p /var/lib/snapd
-# Pre-populate host /var/lib/snapd/snap-container-shim.so so /etc/ld.so.preload
-# finds it from process #1 inside the container
-podman run --rm --entrypoint cat "$IMAGE_NAME" /usr/local/lib64/snap-container-shim.so > /var/lib/snapd/.snap-container-shim.so.tmp
-chmod 0755 /var/lib/snapd/.snap-container-shim.so.tmp
-mv -f /var/lib/snapd/.snap-container-shim.so.tmp /var/lib/snapd/snap-container-shim.so
-
-if podman container exists "$CONTAINER_NAME" 2>/dev/null; then
-    echo "[*] Replacing existing container '$CONTAINER_NAME'..."
-    podman rm -f "$CONTAINER_NAME" >/dev/null
-fi
-
-HOST_RUNTIME_DIR="/run/user/$HOST_UID"
-if [ ! -d "$HOST_RUNTIME_DIR" ]; then
-    install -d -m 0700 -o "$HOST_UID" -g "$HOST_GID" "$HOST_RUNTIME_DIR"
-fi
-
-echo "[*] Starting container '$CONTAINER_NAME' (--pid=host --cgroupns=host)..."
-podman run -d --name "$CONTAINER_NAME" \
-    --privileged \
-    --pid=host \
-    --cgroupns=host \
-    --net=host \
-    --ipc=host \
-    --tz=local \
-    --restart=no \
-    --security-opt unmask=all \
-    -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
-    -v /run/udev:/run/udev:rw \
-    -v /run/systemd:/run/systemd:rw \
-    -v /run/dbus/system_bus_socket:/run/dbus/system_bus_socket:rw \
-    -v /etc/systemd/system:/etc/systemd/system:rw \
-    -v /var/lib/snapd:/var/lib/snapd:rw,rshared \
-    -v "$HOST_RUNTIME_DIR:$HOST_RUNTIME_DIR:rw,rslave" \
-    -v /dev:/dev:rw \
-    -v /:/mnt/host:rslave \
-    "$IMAGE_NAME"
-
-sleep 2
-
-# ------------------------------------------------------------------------------
-# 5. Container User, Sudoers & SELinux Contexts
-# ------------------------------------------------------------------------------
-echo "[*] Configuring user '$TARGET_USER' inside container..."
-podman exec "$CONTAINER_NAME" bash -c "
-    if ! id '$TARGET_USER' >/dev/null 2>&1; then
-        if ! getent group '$HOST_GID' >/dev/null 2>&1; then
-            grp_name='$TARGET_USER'
-            getent group \"\$grp_name\" >/dev/null 2>&1 && grp_name=\"host-$HOST_GID\"
-            groupadd -g '$HOST_GID' \"\$grp_name\"
-        fi
-        useradd -m -u '$HOST_UID' -g '$HOST_GID' -G wheel -s /bin/bash '$TARGET_USER'
-    fi
-"
-
-if [ -n "$TARGET_PASSWORD" ]; then
-    echo "$TARGET_USER:$TARGET_PASSWORD" | podman exec -i "$CONTAINER_NAME" chpasswd
-fi
-
-podman exec "$CONTAINER_NAME" bash -c "
-mkdir -p /etc/sudoers.d
-echo '%wheel ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/99-wheel-nopasswd
-chmod 0440 /etc/sudoers.d/99-wheel-nopasswd
-
-ctx=\$(ls -Zd /root 2>/dev/null | awk '{print \$1}')
-[ -z \"\$ctx\" ] && ctx='system_u:object_r:container_file_t:s0'
-mkdir -p /etc/selinux/targeted/contexts/files/
-cat << EOF > /etc/selinux/targeted/contexts/files/file_contexts.local
-/root/snap(/.*)?       \$ctx
-/home/[^/]+/snap(/.*)? \$ctx
-EOF
-
-if [ ! -d '/run/user/$HOST_UID' ]; then
-    mkdir -p '/run/user/$HOST_UID'
-    chown '$HOST_UID:$HOST_GID' '/run/user/$HOST_UID'
-    chmod 0700 '/run/user/$HOST_UID'
-fi
-"
-
-# ------------------------------------------------------------------------------
-# 6. Install General Host Entry & Session Wrappers
-# ------------------------------------------------------------------------------
-cat << EOF > "$CONF_FILE"
+write_host_config() {
+    cat << EOF > "$CONF_FILE"
 CONTAINER_NAME="$CONTAINER_NAME"
 DEFAULT_USER="$TARGET_USER"
 HOST_USER="$HOST_USER"
 HOST_UID="$HOST_UID"
 HOST_GID="$HOST_GID"
 EOF
-chmod 0644 "$CONF_FILE"
+    chmod 0644 "$CONF_FILE"
+}
 
-if [ "$INSTALL_HOST_WRAPPERS" = "true" ]; then
-    install -m 0755 "$SCRIPT_DIR/scripts/general/enter-container.sh" /usr/local/bin/enter-container
-    install -m 0755 "$SCRIPT_DIR/scripts/general/host-env.sh" /usr/local/bin/host-env
-    podman exec "$CONTAINER_NAME" bash -c "
-        install -d /etc
-        cp /mnt/host$CONF_FILE $CONF_FILE 2>/dev/null || true
-    " || true
-    podman cp "$SCRIPT_DIR/scripts/general/host-env.sh" "$CONTAINER_NAME:/usr/local/bin/host-env"
-    podman exec "$CONTAINER_NAME" chmod 0755 /usr/local/bin/host-env
-    echo "    + Installed general wrappers: /usr/local/bin/enter-container, /usr/local/bin/host-env"
-fi
+install_host_unit() {
+    local rel_path="$1"
+    install -Dm 0644 "$HOST_FILES_DIR/$rel_path" "/$rel_path"
+}
 
-if [ "$HOST_USER" != "root" ] && id "$HOST_USER" >/dev/null 2>&1; then
-    su - "$HOST_USER" -c '
-        mkdir -p ~/.config/containers
-        podman system connection add root-socket unix:///run/podman/podman.sock --default 2>/dev/null || true
-    ' 2>/dev/null || true
-fi
+extract_from_image() {
+    local image_path="$1"
+    local host_dest="$2"
+    podman run --rm --entrypoint cat "$IMAGE_NAME" "$image_path" > "$host_dest"
+}
 
-if [ "$START_ON_SETUP" = "false" ]; then
-    echo "[*] Stopping '$CONTAINER_NAME' so it runs strictly on demand..."
-    podman stop "$CONTAINER_NAME" >/dev/null
-    CONTAINER_MODE="on-demand (stopped until enter-container is invoked)"
-else
-    CONTAINER_MODE="running (--start specified; --restart=no on reboot)"
-fi
+configure_host() {
+    echo "[*] Configuring host Podman access, shutdown ordering, and SELinux snappy policy..."
+    groupadd -f podman
+    if id "$HOST_USER" >/dev/null 2>&1; then
+        usermod -aG podman "$HOST_USER"
+    fi
 
-echo "=========================================================="
-echo " Setup Complete!"
-echo " Container mode  : $CONTAINER_MODE"
-echo " Enter / start   : enter-container"
-echo " Stop container  : enter-container --stop"
-echo " Full revert     : sudo $SCRIPT_DIR/revert.sh"
-echo "=========================================================="
+    write_host_config
+
+    install_host_unit "etc/systemd/system/podman.socket.d/override.conf"
+    install_host_unit "etc/systemd/system/fedora-snap-box-shutdown.service"
+    install_host_unit "etc/systemd/system/libpod-conmon-.scope.d/10-stop-order.conf"
+    install_host_unit "etc/systemd/system/libpod-.scope.d/10-stop-order.conf"
+
+    systemctl daemon-reload
+    systemctl enable podman.socket
+    systemctl stop podman.socket 2>/dev/null || true
+    chmod 0755 /run/podman 2>/dev/null || true
+    systemctl start podman.socket
+    systemctl enable --now fedora-snap-box-shutdown.service
+    echo "    + Configured Podman socket and graceful shutdown ordering units."
+
+    local tmp_dir
+    tmp_dir="$(mktemp -d /tmp/snappy-selinux.XXXXXX)"
+    # Expand literal path at trap definition so RETURN/EXIT never reads an out-of-scope local
+    # shellcheck disable=SC2064
+    trap "rm -rf '$tmp_dir'" RETURN EXIT
+    extract_from_image "/usr/share/selinux/packages/snappy.pp.bz2" "$tmp_dir/snappy.pp.bz2"
+    semodule -i "$tmp_dir/snappy.pp.bz2"
+    rm -rf "$tmp_dir"
+    trap - RETURN EXIT
+    echo "    + Host SELinux 'snappy' module installed."
+}
+
+deploy_container() {
+    if [ "$FRESH_SNAPD" = "true" ] && [ -d /var/lib/snapd ]; then
+        if mount | grep -q "/var/lib/snapd"; then
+            echo "Error: Active snap mounts exist under /var/lib/snapd; run revert.sh first." >&2
+            exit 1
+        fi
+        echo "[*] Clearing stale /var/lib/snapd for a clean start..."
+        rm -rf /var/lib/snapd
+    fi
+
+    mkdir -p /var/lib/snapd
+    extract_from_image "/usr/local/lib64/snap-container-shim.so" "/var/lib/snapd/.snap-container-shim.so.tmp"
+    chmod 0755 /var/lib/snapd/.snap-container-shim.so.tmp
+    mv -f /var/lib/snapd/.snap-container-shim.so.tmp /var/lib/snapd/snap-container-shim.so
+
+    if podman container exists "$CONTAINER_NAME" 2>/dev/null; then
+        echo "[*] Replacing existing container '$CONTAINER_NAME'..."
+        podman rm -f "$CONTAINER_NAME" >/dev/null
+    fi
+
+    local host_runtime_dir="/run/user/$HOST_UID"
+    if [ ! -d "$host_runtime_dir" ]; then
+        install -d -m 0700 -o "$HOST_UID" -g "$HOST_GID" "$host_runtime_dir"
+    fi
+
+    echo "[*] Starting container '$CONTAINER_NAME' (--pid=host --cgroupns=host)..."
+    podman run -d --name "$CONTAINER_NAME" \
+        --privileged \
+        --pid=host \
+        --cgroupns=host \
+        --net=host \
+        --ipc=host \
+        --tz=local \
+        --restart=no \
+        --security-opt unmask=all \
+        -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
+        -v /run/udev:/run/udev:rw \
+        -v /run/systemd:/run/systemd:rw \
+        -v /run/dbus/system_bus_socket:/run/dbus/system_bus_socket:rw \
+        -v /etc/systemd/system:/etc/systemd/system:rw \
+        -v /var/lib/snapd:/var/lib/snapd:rw,rshared \
+        -v "$host_runtime_dir:$host_runtime_dir:rw,rslave" \
+        -v /dev:/dev:rw \
+        -v /:/mnt/host:rslave \
+        "$IMAGE_NAME"
+
+    sleep 2
+}
+
+configure_container_user() {
+    echo "[*] Configuring user '$TARGET_USER' (UID: $HOST_UID, GID: $HOST_GID) inside container..."
+    printf '%s\n' "$TARGET_PASSWORD" | \
+        podman exec -i "$CONTAINER_NAME" bash -s -- "$TARGET_USER" "$HOST_UID" "$HOST_GID" \
+        < "$SCRIPT_DIR/scripts/container/setup-user.sh"
+}
+
+install_wrappers() {
+    if [ "$INSTALL_HOST_WRAPPERS" = "true" ]; then
+        install -m 0755 "$SCRIPT_DIR/scripts/general/enter-container.sh" /usr/local/bin/enter-container
+        install -m 0755 "$SCRIPT_DIR/scripts/general/host-env.sh" /usr/local/bin/host-env
+        podman cp "$CONF_FILE" "$CONTAINER_NAME:$CONF_FILE"
+        podman cp "$SCRIPT_DIR/scripts/general/host-env.sh" "$CONTAINER_NAME:/usr/local/bin/host-env"
+        podman exec "$CONTAINER_NAME" chmod 0755 /usr/local/bin/host-env
+        echo "    + Installed general wrappers: /usr/local/bin/enter-container, /usr/local/bin/host-env"
+    fi
+
+    if [ "$HOST_USER" != "root" ] && id "$HOST_USER" >/dev/null 2>&1; then
+        su - "$HOST_USER" -c '
+            mkdir -p ~/.config/containers
+            podman system connection add root-socket unix:///run/podman/podman.sock --default 2>/dev/null || true
+        ' 2>/dev/null || true
+    fi
+}
+
+main() {
+    parse_args "$@"
+    require_root
+    resolve_host_identity
+    prompt_target_user
+
+    echo "=========================================================="
+    echo " Fedora Snap Container Deployment"
+    echo " Container Name : $CONTAINER_NAME"
+    echo " Image Name     : $IMAGE_NAME"
+    echo " Host User      : $HOST_USER (UID: $HOST_UID, GID: $HOST_GID)"
+    echo " Target User    : $TARGET_USER"
+    echo "=========================================================="
+
+    record_host_state
+    build_image
+    configure_host
+    deploy_container
+    configure_container_user
+    install_wrappers
+
+    local container_mode
+    if [ "$START_ON_SETUP" = "false" ]; then
+        echo "[*] Stopping '$CONTAINER_NAME' so it runs strictly on demand..."
+        podman stop "$CONTAINER_NAME" >/dev/null
+        container_mode="on-demand (stopped until enter-container is invoked)"
+    else
+        container_mode="running (--start specified; --restart=no on reboot)"
+    fi
+
+    echo "=========================================================="
+    echo " Setup Complete!"
+    echo " Container mode  : $container_mode"
+    echo " Enter / start   : enter-container"
+    echo " Stop container  : enter-container --stop"
+    echo " Full revert     : sudo $SCRIPT_DIR/revert.sh"
+    echo "=========================================================="
+}
+
+main "$@"

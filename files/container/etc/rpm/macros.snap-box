@@ -1,0 +1,2 @@
+# Prevent RPM SELinux scriptlet failures inside container overlayfs
+%__transaction_selinux %{nil}

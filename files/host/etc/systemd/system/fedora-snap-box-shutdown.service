@@ -1,0 +1,14 @@
+[Unit]
+Description=Stop Fedora Snap Box container cleanly before libpod-conmon scope shutdown
+DefaultDependencies=yes
+After=local-fs.target systemd-journald.service dbus.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=-/etc/fedora-snap-box.conf
+ExecStart=/bin/true
+ExecStop=-/usr/bin/podman stop --ignore -t 5 ${CONTAINER_NAME}
+
+[Install]
+WantedBy=multi-user.target

@@ -27,14 +27,18 @@ Running stock `snap-confine` inside a `--pid=host` container on an Atomic/OSTree
 
 ```text
 fedora-snap-box/
-├── Containerfile                       # Multi-stage Fedora 45 + shim + stock snapd build
-├── setup.sh                            # General host + container deployment (records manifest)
-├── revert.sh                           # Full 100% host & container revert
+├── Containerfile                       # Single-phase Fedora 45 + shim + stock snapd build
+├── setup.sh                            # Modular host + container deployment (records manifest)
+├── revert.sh                           # Full 100% host & container revert (requires root)
 ├── shim/
 │   └── snap-container-shim.c           # Scoped LD_PRELOAD shim for snap-confine
+├── files/
+│   ├── container/                      # Static config files copied into container /etc
+│   └── host/                           # Static systemd drop-ins & shutdown unit for host
 └── scripts/
-    ├── container/                      # Container-internal runtime scripts
+    ├── container/                      # Container-internal runtime & setup scripts
     │   ├── container-init.sh           # Shim sync, /run/user prep, snapd supervisor loop
+    │   ├── setup-user.sh               # Container user/group provisioning helper
     │   └── systemctl-wrapper.sh        # SYSTEMD_IGNORE_CHROOT=1 systemctl wrapper
     ├── general/                        # General host/container wrappers
     │   ├── enter-container.sh          # Rootless entry via /run/podman/podman.sock
