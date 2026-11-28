@@ -15,12 +15,12 @@ fi
 # 2. Ensure snap-confine private tmp directory exists
 install -d -m 0700 /tmp/snap-private-tmp 2>/dev/null || true
 
-# 3. Ensure /run/user/<uid> directories exist with 0700 permissions
+# 3. Ensure /run/user/<uid> directories exist with 0700 permissions (skip if host-mounted)
 for u in /home/*; do
     if [ -d "$u" ]; then
         uid=$(stat -c '%u' "$u" 2>/dev/null || true)
         gid=$(stat -c '%g' "$u" 2>/dev/null || true)
-        if [ -n "$uid" ] && [ "$uid" -ge 1000 ]; then
+        if [ -n "$uid" ] && [ "$uid" -ge 1000 ] && [ ! -d "/run/user/$uid" ]; then
             mkdir -p "/run/user/$uid"
             chown "$uid:$gid" "/run/user/$uid"
             chmod 0700 "/run/user/$uid"

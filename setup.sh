@@ -19,6 +19,18 @@ FRESH_SNAPD=false
 INSTALL_HOST_WRAPPERS=true
 START_ON_SETUP=false
 
+# Pre-installed container RPM packages (passed to Containerfile at image build)
+PREINSTALLED_PACKAGES=(
+    snapd
+    openssh-clients
+    sudo
+    procps-ng
+    which
+    flatpak-xdg-utils
+    wl-clipboard
+    ncurses
+)
+
 usage() {
     cat << EOF
 Usage: sudo $0 [OPTIONS]
@@ -168,7 +180,9 @@ fi
 # ------------------------------------------------------------------------------
 if [ "$REBUILD_IMAGE" = "true" ] || ! podman image exists "$IMAGE_NAME" 2>/dev/null; then
     echo "[*] Building container image '$IMAGE_NAME'..."
-    podman build -t "$IMAGE_NAME" -f "$SCRIPT_DIR/Containerfile" "$SCRIPT_DIR"
+    podman build \
+        --build-arg "PREINSTALLED_PACKAGES=${PREINSTALLED_PACKAGES[*]}" \
+        -t "$IMAGE_NAME" -f "$SCRIPT_DIR/Containerfile" "$SCRIPT_DIR"
 else
     echo "[*] Using existing image '$IMAGE_NAME'."
 fi
@@ -261,6 +275,11 @@ if podman container exists "$CONTAINER_NAME" 2>/dev/null; then
     podman rm -f "$CONTAINER_NAME" >/dev/null
 fi
 
+HOST_RUNTIME_DIR="/run/user/$HOST_UID"
+if [ ! -d "$HOST_RUNTIME_DIR" ]; then
+    install -d -m 0700 -o "$HOST_UID" -g "$HOST_GID" "$HOST_RUNTIME_DIR"
+fi
+
 echo "[*] Starting container '$CONTAINER_NAME' (--pid=host --cgroupns=host)..."
 podman run -d --name "$CONTAINER_NAME" \
     --privileged \
@@ -277,6 +296,7 @@ podman run -d --name "$CONTAINER_NAME" \
     -v /run/dbus/system_bus_socket:/run/dbus/system_bus_socket:rw \
     -v /etc/systemd/system:/etc/systemd/system:rw \
     -v /var/lib/snapd:/var/lib/snapd:rw,rshared \
+    -v "$HOST_RUNTIME_DIR:$HOST_RUNTIME_DIR:rw,rslave" \
     -v /dev:/dev:rw \
     -v /:/mnt/host:rslave \
     "$IMAGE_NAME"
@@ -287,9 +307,16 @@ sleep 2
 # 5. Container User, Sudoers & SELinux Contexts
 # ------------------------------------------------------------------------------
 echo "[*] Configuring user '$TARGET_USER' inside container..."
-if ! podman exec "$CONTAINER_NAME" id "$TARGET_USER" >/dev/null 2>&1; then
-    podman exec "$CONTAINER_NAME" useradd -m -u "$HOST_UID" -G wheel -s /bin/bash "$TARGET_USER"
-fi
+podman exec "$CONTAINER_NAME" bash -c "
+    if ! id '$TARGET_USER' >/dev/null 2>&1; then
+        if ! getent group '$HOST_GID' >/dev/null 2>&1; then
+            grp_name='$TARGET_USER'
+            getent group \"\$grp_name\" >/dev/null 2>&1 && grp_name=\"host-$HOST_GID\"
+            groupadd -g '$HOST_GID' \"\$grp_name\"
+        fi
+        useradd -m -u '$HOST_UID' -g '$HOST_GID' -G wheel -s /bin/bash '$TARGET_USER'
+    fi
+"
 
 if [ -n "$TARGET_PASSWORD" ]; then
     echo "$TARGET_USER:$TARGET_PASSWORD" | podman exec -i "$CONTAINER_NAME" chpasswd
@@ -308,9 +335,11 @@ cat << EOF > /etc/selinux/targeted/contexts/files/file_contexts.local
 /home/[^/]+/snap(/.*)? \$ctx
 EOF
 
-mkdir -p /run/user/$HOST_UID
-chown $HOST_UID:$HOST_GID /run/user/$HOST_UID
-chmod 0700 /run/user/$HOST_UID
+if [ ! -d '/run/user/$HOST_UID' ]; then
+    mkdir -p '/run/user/$HOST_UID'
+    chown '$HOST_UID:$HOST_GID' '/run/user/$HOST_UID'
+    chmod 0700 '/run/user/$HOST_UID'
+fi
 "
 
 # ------------------------------------------------------------------------------
@@ -320,6 +349,8 @@ cat << EOF > "$CONF_FILE"
 CONTAINER_NAME="$CONTAINER_NAME"
 DEFAULT_USER="$TARGET_USER"
 HOST_USER="$HOST_USER"
+HOST_UID="$HOST_UID"
+HOST_GID="$HOST_GID"
 EOF
 chmod 0644 "$CONF_FILE"
 

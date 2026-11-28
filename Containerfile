@@ -17,9 +17,17 @@ RUN mkdir -p /out && \
 # ==============================================================================
 FROM registry.fedoraproject.org/fedora:45
 
-# Core runtime packages (snapd + ssh-keygen for device auth + sudo/ps/which)
-RUN dnf install -y snapd openssh-clients sudo procps-ng which && \
+# Core runtime packages (default mirrors PREINSTALLED_PACKAGES in setup.sh)
+ARG PREINSTALLED_PACKAGES="snapd openssh-clients sudo procps-ng which flatpak-xdg-utils wl-clipboard ncurses"
+RUN dnf install -y $PREINSTALLED_PACKAGES && \
     dnf clean all
+
+# Route xdg-open through flatpak-xdg-open -> host xdg-desktop-portal
+# Keep /usr/local/bin/xdg-open too so dnf upgrades to xdg-utils cannot override PATH
+RUN if [ -x /usr/bin/flatpak-xdg-open ]; then \
+        ln -sf /usr/bin/flatpak-xdg-open /usr/local/bin/xdg-open && \
+        ln -sf /usr/bin/flatpak-xdg-open /usr/bin/xdg-open; \
+    fi
 
 # 1. Standard /snap symlink expected by classic and strict snaps
 RUN ln -s /var/lib/snapd/snap /snap

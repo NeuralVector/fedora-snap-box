@@ -68,6 +68,12 @@ ENV_ARGS=(
 )
 [ -n "${TERM:-}" ] && ENV_ARGS+=(-e "TERM=$TERM")
 [ -n "${COLORTERM:-}" ] && ENV_ARGS+=(-e "COLORTERM=$COLORTERM")
+[ -n "${WAYLAND_DISPLAY:-}" ] && ENV_ARGS+=(-e "WAYLAND_DISPLAY=$WAYLAND_DISPLAY")
+if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+    ENV_ARGS+=(-e "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS")
+elif [ -S "/run/user/$TARGET_UID/bus" ]; then
+    ENV_ARGS+=(-e "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$TARGET_UID/bus")
+fi
 
 if [ $# -eq 0 ]; then
     exec podman --remote --url "$SOCKET" exec -i $TTY_FLAG \
