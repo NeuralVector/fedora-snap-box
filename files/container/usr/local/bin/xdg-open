@@ -1,0 +1,44 @@
+#!/bin/bash
+# ==============================================================================
+# Container xdg-open wrapper
+#
+# When applications running inside a Snap confinement scope (e.g. classic snaps
+# like GitHub CLI 'gh' or strict snaps with desktop access) call xdg-open, they
+# run inside a cgroup containing '/snap.'.
+#
+# The host's xdg-desktop-portal inspects the calling PID's cgroup. If it detects
+# '/snap.', it attempts to run 'snap routine portal-info <PID>' on the host OS
+# and strictly requires a 'DesktopFile' entry. On immutable/minimal hosts like
+# Fedora Sway Atomic, snap is not installed on the host, and CLI snaps do not
+# possess a desktop file, leading to:
+#   Failed to call portal: GDBus.Error:org.freedesktop.DBus.Error.AccessDenied:
+#   Portal operation not allowed: Failed to execute child process "snap"
+#
+# By escaping the snap cgroup into a sibling/user slice before dispatching the
+# portal call, xdg-desktop-portal treats the request as unconfined and smoothly
+# delegates to the host's default web browser or application handler.
+# ==============================================================================
+
+cg=$(cat /proc/self/cgroup 2>/dev/null | cut -d: -f3)
+if [[ "$cg" == */snap.* ]]; then
+    for candidate in \
+        "/sys/fs/cgroup$(dirname "$cg")/portal-client" \
+        "/sys/fs/cgroup/user.slice/user-${EUID}.slice/user@${EUID}.service/app.slice/portal-client" \
+        "/sys/fs/cgroup/user.slice/user-${EUID}.slice/user@${EUID}.service/portal-client"; do
+        if mkdir -p "$candidate" 2>/dev/null && echo $$ > "$candidate/cgroup.procs" 2>/dev/null; then
+            break
+        fi
+    done
+fi
+
+# Fallback: if still in snap cgroup, delegate to systemd-run on host session if available
+cg_after=$(cat /proc/self/cgroup 2>/dev/null | cut -d: -f3)
+if [[ "$cg_after" == */snap.* ]] && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v systemd-run >/dev/null 2>&1; then
+    exec systemd-run --user --quiet --collect /usr/bin/xdg-open "$@"
+fi
+
+if [ -x /usr/bin/flatpak-xdg-open ]; then
+    exec /usr/bin/flatpak-xdg-open "$@"
+fi
+
+exec /usr/libexec/flatpak-xdg-utils/flatpak-xdg-open "$@"

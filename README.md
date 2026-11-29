@@ -17,6 +17,7 @@ Running stock `snap-confine` inside a `--pid=host` container on an Atomic/OSTree
 | **Aligned Namespaces** | Host process visibility + prevents `snap-update-ns` self-freeze | `--pid=host` + `--cgroupns=host` + `--net=host` + `--ipc=host` + `-v /:/mnt/host:rslave`. |
 | **Kernel SquashFS Mounts** | Fedora Atomic `/sbin` is read-only for `fuse.squashfuse` helpers | Removes `/usr/bin/squashfuse` inside container so `snapd` creates native kernel `squashfs` loop mounts; extracts `snappy.pp.bz2` directly from `snapd-selinux` onto the host. |
 | **Host Systemd Bridge** | Lets container `snapd` & `systemctl` talk to host PID 1 systemd | Wraps `/usr/bin/systemctl` with `SYSTEMD_IGNORE_CHROOT=1` and supervises `snapd` with `SNAPD_STANDBY_WAIT=999999h`. |
+| **Desktop Portal & Browser Integration** | Allows Snap applications (strict/classic) and CLI tools (`gh`, etc.) to open host web browsers | Custom [`files/container/usr/local/bin/xdg-open`](files/container/usr/local/bin/xdg-open) wrapper escapes snap scopes into sibling user cgroup before delegating to `flatpak-xdg-open`, preventing host `xdg-desktop-portal` from querying missing host `snap` binaries or failing on missing `.desktop` files. |
 | **RPM OverlayFS Scriptlets** | `dnf` RPM SELinux transitions denied on container overlayfs | `%__transaction_selinux %{nil}` in `/etc/rpm/macros`. |
 | **Clean Reboot Shutdown** | Prevents 45s `libpod-conmon-*.scope` hang when rebooting while container is running (Podman `#19815`) | `fedora-snap-box-shutdown.service` + `libpod-conmon-.scope.d` `After=` drop-in stops the container before `conmon` scope teardown. |
 | **100% Host Revertability** | Clean teardown restoring pre-setup host state | [`setup.sh`](setup.sh) records pre-existing host state in `/var/lib/fedora-snap-box.state`; [`revert.sh`](revert.sh) restores exact baseline. |
@@ -33,7 +34,7 @@ fedora-snap-box/
 ├── shim/
 │   └── snap-container-shim.c           # Scoped LD_PRELOAD shim for snap-confine
 ├── files/
-│   ├── container/                      # Static config files copied into container /etc
+│   ├── container/                      # Static config files copied into container /etc & /usr/local/bin
 │   └── host/                           # Static systemd drop-ins & shutdown unit for host
 └── scripts/
     ├── container/                      # Container-internal runtime & setup scripts

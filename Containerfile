@@ -30,11 +30,7 @@ RUN BUILD_DEPS="" && \
     if [ -n "$BUILD_DEPS" ]; then dnf remove -y $BUILD_DEPS; fi && \
     dnf clean all && \
     ln -sf /var/lib/snapd/snap /snap && \
-    rm -f /usr/bin/squashfuse && \
-    if [ -x /usr/bin/flatpak-xdg-open ]; then \
-        ln -sf /usr/bin/flatpak-xdg-open /usr/local/bin/xdg-open && \
-        ln -sf /usr/bin/flatpak-xdg-open /usr/bin/xdg-open; \
-    fi
+    rm -f /usr/bin/squashfuse
 
 # Preserve stock systemctl and wrap it with SYSTEMD_IGNORE_CHROOT=1
 COPY scripts/container/systemctl-wrapper.sh /usr/local/sbin/systemctl-wrapper.sh
@@ -43,12 +39,15 @@ RUN cp -a /usr/bin/systemctl /usr/bin/systemctl.orig && \
     rm -f /usr/local/sbin/systemctl-wrapper.sh
 
 # Static container configuration (/etc/environment, /etc/ld.so.preload,
-# /etc/snap-container-env, /etc/profile.d/*, /etc/rpm/*, /etc/sudoers.d/*)
+# /etc/snap-container-env, /etc/profile.d/*, /etc/rpm/*, /etc/sudoers.d/*,
+# /usr/local/bin/xdg-open)
 COPY --chown=root:root files/container/ /
 RUN chmod 0644 /etc/environment /etc/ld.so.preload /etc/snap-container-env \
                /etc/profile.d/snapd.sh /etc/profile.d/xdg-runtime-dir.sh \
                /etc/rpm/macros.snap-box && \
-    chmod 0440 /etc/sudoers.d/99-wheel-nopasswd
+    chmod 0440 /etc/sudoers.d/99-wheel-nopasswd && \
+    chmod 0755 /usr/local/bin/xdg-open && \
+    ln -sf /usr/local/bin/xdg-open /usr/bin/xdg-open
 
 # Container supervisor entrypoint and provisioning helpers
 COPY scripts/container/setup-user.sh /usr/local/sbin/setup-user.sh
