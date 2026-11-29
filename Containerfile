@@ -43,12 +43,11 @@ RUN cp -a /usr/bin/systemctl /usr/bin/systemctl.orig && \
     rm -f /usr/local/sbin/systemctl-wrapper.sh
 
 # Static container configuration (/etc/environment, /etc/ld.so.preload,
-# /etc/snap-container-env, /etc/profile.d/*, /etc/rpm/*, /etc/sudoers.d/*, SELinux)
+# /etc/snap-container-env, /etc/profile.d/*, /etc/rpm/*, /etc/sudoers.d/*)
 COPY --chown=root:root files/container/ /
 RUN chmod 0644 /etc/environment /etc/ld.so.preload /etc/snap-container-env \
                /etc/profile.d/snapd.sh /etc/profile.d/xdg-runtime-dir.sh \
-               /etc/rpm/macros.snap-box \
-               /etc/selinux/targeted/contexts/files/file_contexts.local && \
+               /etc/rpm/macros.snap-box && \
     chmod 0440 /etc/sudoers.d/99-wheel-nopasswd
 
 # Container supervisor entrypoint and provisioning helpers

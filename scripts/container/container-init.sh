@@ -15,6 +15,16 @@ fi
 # 2. Ensure snap-confine private tmp directory exists
 install -d -m 0700 /tmp/snap-private-tmp 2>/dev/null || true
 
+# 3. Align snap file contexts with active container SELinux MCS categories
+ctx=$(ls -Zd /root 2>/dev/null | awk '{print $1}')
+if [ -n "$ctx" ]; then
+    mkdir -p /etc/selinux/targeted/contexts/files
+    cat << EOF > /etc/selinux/targeted/contexts/files/file_contexts.local
+/root/snap(/.*)?       $ctx
+/home/[^/]+/snap(/.*)? $ctx
+EOF
+fi
+
 # 3. Ensure /run/user/<uid> directories exist with 0700 permissions (skip if host-mounted)
 for u in /home/*; do
     if [ -d "$u" ]; then
