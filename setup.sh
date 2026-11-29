@@ -275,9 +275,10 @@ deploy_container() {
 
 configure_container_user() {
     echo "[*] Configuring user '$TARGET_USER' (UID: $HOST_UID, GID: $HOST_GID) inside container..."
+    podman cp "$SCRIPT_DIR/scripts/container/setup-user.sh" "$CONTAINER_NAME:/usr/local/sbin/setup-user.sh"
+    podman exec "$CONTAINER_NAME" chmod 0755 /usr/local/sbin/setup-user.sh
     printf '%s\n' "$TARGET_PASSWORD" | \
-        podman exec -i "$CONTAINER_NAME" bash -s -- "$TARGET_USER" "$HOST_UID" "$HOST_GID" \
-        < "$SCRIPT_DIR/scripts/container/setup-user.sh"
+        podman exec -i "$CONTAINER_NAME" /usr/local/sbin/setup-user.sh "$TARGET_USER" "$HOST_UID" "$HOST_GID"
 }
 
 install_wrappers() {

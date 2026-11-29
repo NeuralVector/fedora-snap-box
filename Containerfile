@@ -51,8 +51,9 @@ RUN chmod 0644 /etc/environment /etc/ld.so.preload /etc/snap-container-env \
                /etc/selinux/targeted/contexts/files/file_contexts.local && \
     chmod 0440 /etc/sudoers.d/99-wheel-nopasswd
 
-# Container supervisor entrypoint
+# Container supervisor entrypoint and provisioning helpers
+COPY scripts/container/setup-user.sh /usr/local/sbin/setup-user.sh
 COPY scripts/container/container-init.sh /usr/local/bin/container-init
-RUN chmod 0755 /usr/local/bin/container-init
+RUN chmod 0755 /usr/local/sbin/setup-user.sh /usr/local/bin/container-init
 
 CMD ["/usr/local/bin/container-init"]
