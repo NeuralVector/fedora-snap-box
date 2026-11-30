@@ -1,0 +1,4 @@
+#!/bin/sh
+# No-op in container: full filesystem relabeling is not supported
+# inside the container overlay and shared host mounts.
+exit 0

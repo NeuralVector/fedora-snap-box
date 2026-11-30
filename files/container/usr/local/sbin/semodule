@@ -1,0 +1,4 @@
+#!/bin/sh
+# No-op in container: SELinux policy modules are compiled and
+# loaded on the host, not inside container environments.
+exit 0

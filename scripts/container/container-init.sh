@@ -25,7 +25,21 @@ if [ -n "$ctx" ]; then
 EOF
 fi
 
-# 3. Ensure /run/user/<uid> directories exist with 0700 permissions (skip if host-mounted)
+# 4. Neutralize SELinux policy reload/relabel tools inside container
+# Prevents package scriptlets (e.g. pcp-selinux-import) from overwriting host
+# kernel SELinux policy, triggering catastrophic unlabeled_t process transitions
+for cmd in load_policy fixfiles semodule; do
+    if [ -x "/usr/local/sbin/$cmd" ]; then
+        if [ -f "/usr/bin/$cmd" ] && [ ! -L "/usr/bin/$cmd" ]; then
+            mv -f "/usr/bin/$cmd" "/usr/bin/$cmd.orig" 2>/dev/null || true
+            ln -sf "/usr/local/sbin/$cmd" "/usr/bin/$cmd" 2>/dev/null || true
+        elif [ ! -e "/usr/bin/$cmd" ]; then
+            ln -sf "/usr/local/sbin/$cmd" "/usr/bin/$cmd" 2>/dev/null || true
+        fi
+    fi
+done
+
+# 5. Ensure /run/user/<uid> directories exist with 0700 permissions (skip if host-mounted)
 for u in /home/*; do
     if [ -d "$u" ]; then
         uid=$(stat -c '%u' "$u" 2>/dev/null || true)

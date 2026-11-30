@@ -1,0 +1,5 @@
+#!/bin/sh
+# No-op in container: the host manages kernel SELinux policy.
+# Loading container policy into the host kernel causes catastrophic
+# unlabeled_t process transitions and desktop session lockups.
+exit 0

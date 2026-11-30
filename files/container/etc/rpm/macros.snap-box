@@ -1,2 +1,11 @@
-# Prevent RPM SELinux scriptlet failures inside container overlayfs
+# Prevent RPM SELinux policy changes, kernel reloads, and fixfiles inside container
 %__transaction_selinux %{nil}
+%selinux_modules_install("s:p:") %{nil}
+%selinux_modules_uninstall("s:p:") %{nil}
+%selinux_relabel_pre("s:") %{nil}
+%selinux_relabel_post("s:") %{nil}
+%selinux_set_booleans("s:") %{nil}
+%selinux_unset_booleans("s:") %{nil}
+
+# Preserve SELinux no-op stubs and xdg-open wrapper across RPM upgrades
+%_netsharedpath /usr/bin/load_policy:/usr/bin/fixfiles:/usr/bin/semodule:/usr/sbin/load_policy:/usr/sbin/fixfiles:/usr/sbin/semodule:/usr/bin/xdg-open

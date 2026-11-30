@@ -3,6 +3,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <sched.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -112,6 +113,74 @@ static inline int open_needs_mode(int flags) {
     return 0;
 }
 
+/*
+ * Prevent any container process (including upgraded/raw SELinux tools) from
+ * mutating the shared host kernel's live SELinux policy or enforcement state
+ * via /sys/fs/selinux or /mnt/host/sys/fs/selinux.
+ */
+static int is_blocked_selinux_write(int dirfd, const char *path) {
+    if (!path || !*path) return 0;
+
+    const char *slash = strrchr(path, '/');
+    const char *base = slash ? (slash + 1) : path;
+    if (strcmp(base, "load") != 0 &&
+        strcmp(base, "enforce") != 0 &&
+        strcmp(base, "disable") != 0 &&
+        strcmp(base, "commit_pending_bools") != 0) {
+        return 0;
+    }
+
+    int saved_errno = errno;
+    char raw[PATH_MAX];
+    size_t plen = strlen(path);
+    if (path[0] == '/') {
+        if (plen >= sizeof(raw)) {
+            errno = saved_errno;
+            return 0;
+        }
+        memcpy(raw, path, plen + 1);
+    } else {
+        char dirbuf[PATH_MAX];
+        int ok = 0;
+        if (dirfd == AT_FDCWD) {
+            ok = (getcwd(dirbuf, sizeof(dirbuf)) != NULL);
+        } else if (dirfd >= 0 && real_readlink) {
+            char fdpath[48];
+            snprintf(fdpath, sizeof(fdpath), "/proc/self/fd/%d", dirfd);
+            ssize_t len = real_readlink(fdpath, dirbuf, sizeof(dirbuf) - 1);
+            if (len > 0) {
+                dirbuf[len] = '\0';
+                ok = 1;
+            }
+        }
+        size_t dlen = ok ? strlen(dirbuf) : 0;
+        if (!ok || dlen + 1 + plen >= sizeof(raw)) {
+            errno = saved_errno;
+            return 0;
+        }
+        memcpy(raw, dirbuf, dlen);
+        raw[dlen] = '/';
+        memcpy(raw + dlen + 1, path, plen + 1);
+    }
+    errno = saved_errno;
+
+    /* Collapse duplicate slashes so '//sys/fs//selinux/load' is still caught */
+    char norm[PATH_MAX];
+    size_t j = 0;
+    for (size_t i = 0; raw[i] != '\0' && j + 1 < sizeof(norm); i++) {
+        if (raw[i] == '/' && j > 0 && norm[j - 1] == '/') continue;
+        norm[j++] = raw[i];
+    }
+    norm[j] = '\0';
+
+    char *last_slash = strrchr(norm, '/');
+    if (!last_slash) return 0;
+    size_t dirlen = (size_t)(last_slash - norm);
+    static const char suffix[] = "/sys/fs/selinux";
+    size_t suflen = sizeof(suffix) - 1;
+    return dirlen >= suflen && memcmp(norm + dirlen - suflen, suffix, suflen) == 0;
+}
+
 /* -------------------------------------------------------------------------- */
 /* stat / lstat / fstatat / fstatat64                                         */
 /* -------------------------------------------------------------------------- */
@@ -147,6 +216,10 @@ int fstatat64(int dirfd, const char *pathname, struct stat64 *statbuf, int flags
 int open(const char *pathname, int flags, ...) {
     ensure_init();
     const char *p = redirect_path(pathname);
+    if ((flags & O_ACCMODE) != O_RDONLY && is_blocked_selinux_write(AT_FDCWD, p)) {
+        errno = EROFS;
+        return -1;
+    }
     if (open_needs_mode(flags)) {
         va_list ap;
         va_start(ap, flags);
@@ -160,6 +233,10 @@ int open(const char *pathname, int flags, ...) {
 int open64(const char *pathname, int flags, ...) {
     ensure_init();
     const char *p = redirect_path(pathname);
+    if ((flags & O_ACCMODE) != O_RDONLY && is_blocked_selinux_write(AT_FDCWD, p)) {
+        errno = EROFS;
+        return -1;
+    }
     if (open_needs_mode(flags)) {
         va_list ap;
         va_start(ap, flags);
@@ -173,6 +250,10 @@ int open64(const char *pathname, int flags, ...) {
 int openat(int dirfd, const char *pathname, int flags, ...) {
     ensure_init();
     const char *p = redirect_path(pathname);
+    if ((flags & O_ACCMODE) != O_RDONLY && is_blocked_selinux_write(dirfd, p)) {
+        errno = EROFS;
+        return -1;
+    }
     if (open_needs_mode(flags)) {
         va_list ap;
         va_start(ap, flags);
@@ -186,6 +267,10 @@ int openat(int dirfd, const char *pathname, int flags, ...) {
 int openat64(int dirfd, const char *pathname, int flags, ...) {
     ensure_init();
     const char *p = redirect_path(pathname);
+    if ((flags & O_ACCMODE) != O_RDONLY && is_blocked_selinux_write(dirfd, p)) {
+        errno = EROFS;
+        return -1;
+    }
     if (open_needs_mode(flags)) {
         va_list ap;
         va_start(ap, flags);
@@ -202,12 +287,20 @@ int openat64(int dirfd, const char *pathname, int flags, ...) {
 FILE *fopen(const char *pathname, const char *mode) {
     ensure_init();
     const char *p = redirect_path(pathname);
+    if (mode && strpbrk(mode, "wa+") != NULL && is_blocked_selinux_write(AT_FDCWD, p)) {
+        errno = EROFS;
+        return NULL;
+    }
     return real_fopen(p, mode);
 }
 
 FILE *fopen64(const char *pathname, const char *mode) {
     ensure_init();
     const char *p = redirect_path(pathname);
+    if (mode && strpbrk(mode, "wa+") != NULL && is_blocked_selinux_write(AT_FDCWD, p)) {
+        errno = EROFS;
+        return NULL;
+    }
     return real_fopen64(p, mode);
 }
 

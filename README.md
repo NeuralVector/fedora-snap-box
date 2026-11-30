@@ -18,7 +18,7 @@ Running stock `snap-confine` inside a `--pid=host` container on an Atomic/OSTree
 | **Kernel SquashFS Mounts** | Fedora Atomic `/sbin` is read-only for `fuse.squashfuse` helpers | Removes `/usr/bin/squashfuse` inside container so `snapd` creates native kernel `squashfs` loop mounts; extracts `snappy.pp.bz2` directly from `snapd-selinux` onto the host. |
 | **Host Systemd Bridge** | Lets container `snapd` & `systemctl` talk to host PID 1 systemd | Wraps `/usr/bin/systemctl` with `SYSTEMD_IGNORE_CHROOT=1` and supervises `snapd` with `SNAPD_STANDBY_WAIT=999999h`. |
 | **Desktop Portal & Browser Integration** | Allows Snap applications (strict/classic) and CLI tools (`gh`, etc.) to open host web browsers | Custom [`files/container/usr/local/bin/xdg-open`](files/container/usr/local/bin/xdg-open) wrapper escapes snap scopes into sibling user cgroup before delegating to `flatpak-xdg-open`, preventing host `xdg-desktop-portal` from querying missing host `snap` binaries or failing on missing `.desktop` files. |
-| **RPM OverlayFS Scriptlets** | `dnf` RPM SELinux transitions denied on container overlayfs | `%__transaction_selinux %{nil}` in `/etc/rpm/macros`. |
+| **RPM OverlayFS & Policy Protection** | Prevents RPM SELinux scriptlets from overwriting host kernel policy or freezing on relabels | `%__transaction_selinux %{nil}` + `%selinux_* %{nil}` in `/etc/rpm/macros.snap-box`; neutralized `/usr/local/sbin/{load_policy,fixfiles,semodule}` no-op wrappers preventing container packages from replacing host SELinux policy or crawling shared host mounts. |
 | **Clean Reboot Shutdown** | Prevents 45s `libpod-conmon-*.scope` hang when rebooting while container is running (Podman `#19815`) | `fedora-snap-box-shutdown.service` + `libpod-conmon-.scope.d` `After=` drop-in stops the container before `conmon` scope teardown. |
 | **100% Host Revertability** | Clean teardown restoring pre-setup host state | [`setup.sh`](setup.sh) records pre-existing host state in `/var/lib/fedora-snap-box.state`; [`revert.sh`](revert.sh) restores exact baseline. |
 
@@ -32,9 +32,9 @@ fedora-snap-box/
 ├── setup.sh                            # Modular host + container deployment (records manifest)
 ├── revert.sh                           # Full 100% host & container revert (requires root)
 ├── shim/
-│   └── snap-container-shim.c           # Scoped LD_PRELOAD shim for snap-confine
+│   └── snap-container-shim.c           # LD_PRELOAD shim for snap-confine & SELinux write guard
 ├── files/
-│   ├── container/                      # Static config files copied into container /etc & /usr/local/bin
+│   ├── container/                      # Static config/wrappers for container (/etc, /usr/local/{bin,sbin})
 │   └── host/                           # Static systemd drop-ins & shutdown unit for host
 └── scripts/
     ├── container/                      # Container-internal runtime & setup scripts
