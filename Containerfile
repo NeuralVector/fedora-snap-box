@@ -33,32 +33,33 @@ RUN BUILD_DEPS="" && \
     rm -f /usr/bin/squashfuse
 
 # Preserve stock systemctl and wrap it with SYSTEMD_IGNORE_CHROOT=1
-COPY scripts/container/systemctl-wrapper.sh /usr/local/sbin/systemctl-wrapper.sh
-RUN cp -a /usr/bin/systemctl /usr/bin/systemctl.orig && \
-    install -m 0755 /usr/local/sbin/systemctl-wrapper.sh /usr/bin/systemctl && \
-    rm -f /usr/local/sbin/systemctl-wrapper.sh
+COPY scripts/container/systemctl-wrapper.sh /usr/local/bin/systemctl-wrapper.sh
+RUN chmod 0755 /usr/local/bin/systemctl-wrapper.sh && \
+    mv /usr/bin/systemctl /usr/bin/systemctl.orig && \
+    ln -sf /usr/local/bin/systemctl-wrapper.sh /usr/local/bin/systemctl && \
+    ln -sf /usr/local/bin/systemctl-wrapper.sh /usr/bin/systemctl
 
 # Static container configuration (/etc/environment, /etc/ld.so.preload,
 # /etc/snap-container-env, /etc/profile.d/*, /etc/rpm/*, /etc/sudoers.d/*,
-# /usr/local/bin/xdg-open, /usr/local/sbin/{load_policy,fixfiles,semodule})
+# /usr/local/bin/{xdg-open,load_policy,fixfiles,semodule})
 COPY --chown=root:root files/container/ /
 RUN chmod 0644 /etc/environment /etc/ld.so.preload /etc/snap-container-env \
                /etc/profile.d/snapd.sh /etc/profile.d/xdg-runtime-dir.sh \
                /etc/rpm/macros.snap-box && \
     chmod 0440 /etc/sudoers.d/99-wheel-nopasswd && \
     chmod 0755 /usr/local/bin/xdg-open \
-               /usr/local/sbin/load_policy \
-               /usr/local/sbin/fixfiles \
-               /usr/local/sbin/semodule && \
+               /usr/local/bin/load_policy \
+               /usr/local/bin/fixfiles \
+               /usr/local/bin/semodule && \
     ln -sf /usr/local/bin/xdg-open /usr/bin/xdg-open && \
     for cmd in load_policy fixfiles semodule; do \
         if [ -f "/usr/bin/$cmd" ]; then mv "/usr/bin/$cmd" "/usr/bin/$cmd.orig"; fi && \
-        ln -sf "/usr/local/sbin/$cmd" "/usr/bin/$cmd"; \
+        ln -sf "/usr/local/bin/$cmd" "/usr/bin/$cmd"; \
     done
 
 # Container supervisor entrypoint and provisioning helpers
-COPY scripts/container/setup-user.sh /usr/local/sbin/setup-user.sh
+COPY scripts/container/setup-user.sh /usr/local/bin/setup-user.sh
 COPY scripts/container/container-init.sh /usr/local/bin/container-init
-RUN chmod 0755 /usr/local/sbin/setup-user.sh /usr/local/bin/container-init
+RUN chmod 0755 /usr/local/bin/setup-user.sh /usr/local/bin/container-init
 
 CMD ["/usr/local/bin/container-init"]

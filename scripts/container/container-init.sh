@@ -25,16 +25,25 @@ if [ -n "$ctx" ]; then
 EOF
 fi
 
-# 4. Neutralize SELinux policy reload/relabel tools inside container
+# 4. Neutralize SELinux policy reload/relabel tools and keep systemctl wrapped
 # Prevents package scriptlets (e.g. pcp-selinux-import) from overwriting host
-# kernel SELinux policy, triggering catastrophic unlabeled_t process transitions
+# kernel SELinux policy, triggering catastrophic unlabeled_t process transitions,
+# and keeps systemctl wrapped after systemd RPM upgrades.
+if [ -x /usr/local/bin/systemctl-wrapper.sh ]; then
+    ln -sf /usr/local/bin/systemctl-wrapper.sh /usr/local/bin/systemctl 2>/dev/null || true
+    if [ -f /usr/bin/systemctl ] && [ ! -L /usr/bin/systemctl ] && \
+       ! head -c 2 /usr/bin/systemctl 2>/dev/null | grep -q '^#!'; then
+        mv -f /usr/bin/systemctl /usr/bin/systemctl.orig 2>/dev/null || true
+        ln -sf /usr/local/bin/systemctl-wrapper.sh /usr/bin/systemctl 2>/dev/null || true
+    fi
+fi
 for cmd in load_policy fixfiles semodule; do
-    if [ -x "/usr/local/sbin/$cmd" ]; then
+    if [ -x "/usr/local/bin/$cmd" ]; then
         if [ -f "/usr/bin/$cmd" ] && [ ! -L "/usr/bin/$cmd" ]; then
             mv -f "/usr/bin/$cmd" "/usr/bin/$cmd.orig" 2>/dev/null || true
-            ln -sf "/usr/local/sbin/$cmd" "/usr/bin/$cmd" 2>/dev/null || true
+            ln -sf "/usr/local/bin/$cmd" "/usr/bin/$cmd" 2>/dev/null || true
         elif [ ! -e "/usr/bin/$cmd" ]; then
-            ln -sf "/usr/local/sbin/$cmd" "/usr/bin/$cmd" 2>/dev/null || true
+            ln -sf "/usr/local/bin/$cmd" "/usr/bin/$cmd" 2>/dev/null || true
         fi
     fi
 done
