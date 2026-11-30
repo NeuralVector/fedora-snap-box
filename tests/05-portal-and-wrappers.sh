@@ -86,6 +86,45 @@ else
     skip_test "No snaps installed to test real snap cgroup escape for xdg-open"
 fi
 
+# 3b. flatpak-spawn --host wrapper (/mnt/host CWD & --directory translation)
+assert_cmd "flatpak-spawn wrapper installed at /usr/local/bin/flatpak-spawn" \
+    in_container_root "test -x /usr/local/bin/flatpak-spawn && test -x /usr/bin/flatpak-spawn"
+assert_cmd "flatpak-spawn --help passes through cleanly" \
+    in_container_user "flatpak-spawn --help >/dev/null"
+
+fspawn_host_home=$(in_container_user "cd '/mnt/host/home/$HOST_USER' && flatpak-spawn --host pwd" 2>&1 || true)
+assert_eq "$fspawn_host_home" "/var/home/$HOST_USER" "flatpak-spawn --host in /mnt/host/home/$HOST_USER translates CWD to host home"
+
+fspawn_root=$(in_container_user "cd /mnt/host && flatpak-spawn --host pwd" 2>&1 || true)
+assert_eq "$fspawn_root" "/" "flatpak-spawn --host in /mnt/host translates CWD to host /"
+
+fspawn_sym=$(in_container_user "
+    lnk=\"/tmp/.fsb_fspawn_lnk_\$\$\"
+    ln -s \"/mnt/host/var/home/$HOST_USER\" \"\$lnk\"
+    out=\$(cd \"\$lnk\" && flatpak-spawn --host pwd 2>&1) || true
+    rm -f \"\$lnk\"
+    printf '%s\n' \"\$out\"
+" 2>&1 || true)
+assert_eq "$fspawn_sym" "/var/home/$HOST_USER" "flatpak-spawn --host resolves symlinks into /mnt/host cleanly"
+
+fspawn_ctronly=$(in_container_user "
+    d=\"/tmp/.fsb_fspawn_only_\$\$\"
+    mkdir -p \"\$d\"
+    out=\$(cd \"\$d\" && flatpak-spawn --host pwd 2>&1) || true
+    rmdir \"\$d\"
+    printf '%s\n' \"\$out\"
+" 2>&1 || true)
+assert_eq "$fspawn_ctronly" "/var/home/$HOST_USER" "flatpak-spawn --host falls back cleanly from container-only CWD"
+
+fspawn_eq=$(in_container_user "flatpak-spawn --host --directory=/mnt/host/home/$HOST_USER pwd" 2>&1 || true)
+assert_eq "$fspawn_eq" "/var/home/$HOST_USER" "flatpak-spawn translates explicit --directory=/mnt/host/..."
+
+fspawn_sp=$(in_container_user "flatpak-spawn --host --directory /mnt/host/home/$HOST_USER pwd" 2>&1 || true)
+assert_eq "$fspawn_sp" "/var/home/$HOST_USER" "flatpak-spawn translates space-separated --directory /mnt/host/..."
+
+fspawn_arg=$(in_container_user "cd '/mnt/host/home/$HOST_USER' && flatpak-spawn --host printf '%s\n' --directory=/mnt/host/literal" 2>&1 || true)
+assert_eq "$fspawn_arg" "--directory=/mnt/host/literal" "flatpak-spawn stops option rewriting after COMMAND boundary"
+
 # 4. host-env wrapper & reversible mount overlay test
 assert_cmd "host-env --help exits 0" as_host_user "host-env --help >/dev/null"
 assert_cmd "host-env --status exits 0" as_host_user "host-env --status >/dev/null"

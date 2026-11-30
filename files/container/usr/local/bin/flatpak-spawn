@@ -1,0 +1,166 @@
+#!/bin/bash
+# ==============================================================================
+# Container flatpak-spawn wrapper
+#
+# When invoking host commands via `flatpak-spawn --host`, flatpak-spawn defaults
+# --directory to the container's working directory. If CWD is inside /mnt/host
+# (or resolves there via symlinks), that path does not exist on the host OS,
+# causing host-side chdir() to fail:
+#   Failed to change to directory "/mnt/host/..." (No such file or directory)
+#
+# This wrapper translates /mnt/host prefixes in --directory (or infers the host
+# directory automatically from physical CWD) before execing /usr/bin/flatpak-spawn.
+# ==============================================================================
+set -euo pipefail
+
+CONF_FILE="/etc/fedora-snap-box.conf"
+
+translate_host_path() {
+    local p="$1"
+    case "$p" in
+        /mnt/host)
+            printf '%s\n' "/"
+            ;;
+        /mnt/host/*)
+            printf '%s\n' "${p#/mnt/host}"
+            ;;
+        *)
+            printf '%s\n' "$p"
+            ;;
+    esac
+}
+
+infer_host_directory() {
+    local phys_pwd
+    phys_pwd=$(pwd -P 2>/dev/null || pwd)
+    case "$phys_pwd" in
+        /mnt/host|/mnt/host/*)
+            translate_host_path "$phys_pwd"
+            return 0
+            ;;
+    esac
+
+    # Same path exists directly on the host root (e.g. /tmp, /etc, /var)
+    if [ -d "/mnt/host$phys_pwd" ]; then
+        printf '%s\n' "$phys_pwd"
+        return 0
+    fi
+
+    # Fallback for container-only overlay paths (e.g. container-private /home/$USER subdirs)
+    local host_user="${HOST_USER:-}"
+    if [ -z "$host_user" ] && [ -f "$CONF_FILE" ]; then
+        host_user=$(awk -F= '/^HOST_USER=/{gsub(/"/, "", $2); print $2; exit}' "$CONF_FILE" 2>/dev/null || true)
+    fi
+    host_user="${host_user:-${USER:-$(id -un)}}"
+
+    if [ -d "/mnt/host/var/home/$host_user" ]; then
+        printf '%s\n' "/var/home/$host_user"
+    elif [ -d "/mnt/host/home/$host_user" ]; then
+        printf '%s\n' "/home/$host_user"
+    else
+        printf '%s\n' "/"
+    fi
+}
+
+SPAWN_OPTS=()
+HAS_HOST=0
+HAS_DIRECTORY=0
+SAW_DOUBLE_DASH=0
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --)
+            SAW_DOUBLE_DASH=1
+            shift
+            break
+            ;;
+        --host)
+            HAS_HOST=1
+            SPAWN_OPTS+=("$1")
+            shift
+            ;;
+        --directory=*)
+            HAS_DIRECTORY=1
+            SPAWN_OPTS+=("$1")
+            shift
+            ;;
+        --directory)
+            HAS_DIRECTORY=1
+            if [ $# -ge 2 ]; then
+                SPAWN_OPTS+=("$1" "$2")
+                shift 2
+            else
+                SPAWN_OPTS+=("$1")
+                shift
+            fi
+            ;;
+        --forward-fd=* | --env=* | --unset-env=* | --env-fd=* | \
+        --sandbox-expose=* | --sandbox-expose-ro=* | \
+        --sandbox-expose-path=* | --sandbox-expose-path-ro=* | \
+        --sandbox-expose-path-try=* | --sandbox-expose-path-ro-try=* | \
+        --sandbox-flag=* | --sandbox-a11y-own-name=* | --app-path=* | --usr-path=*)
+            SPAWN_OPTS+=("$1")
+            shift
+            ;;
+        --forward-fd | --env | --unset-env | --env-fd | \
+        --sandbox-expose | --sandbox-expose-ro | \
+        --sandbox-expose-path | --sandbox-expose-path-ro | \
+        --sandbox-expose-path-try | --sandbox-expose-path-ro-try | \
+        --sandbox-flag | --sandbox-a11y-own-name | --app-path | --usr-path)
+            if [ $# -ge 2 ]; then
+                SPAWN_OPTS+=("$1" "$2")
+                shift 2
+            else
+                SPAWN_OPTS+=("$1")
+                shift
+            fi
+            ;;
+        -*)
+            SPAWN_OPTS+=("$1")
+            shift
+            ;;
+        *)
+            break
+            ;;
+    esac
+done
+
+if [ "$HAS_HOST" -eq 1 ]; then
+    if [ "$HAS_DIRECTORY" -eq 1 ]; then
+        FINAL_OPTS=()
+        i=0
+        while [ "$i" -lt "${#SPAWN_OPTS[@]}" ]; do
+            opt="${SPAWN_OPTS[$i]}"
+            case "$opt" in
+                --directory=*)
+                    FINAL_OPTS+=("--directory=$(translate_host_path "${opt#--directory=}")")
+                    ;;
+                --directory)
+                    if [ $((i + 1)) -lt "${#SPAWN_OPTS[@]}" ]; then
+                        i=$((i + 1))
+                        FINAL_OPTS+=("--directory=$(translate_host_path "${SPAWN_OPTS[$i]}")")
+                    else
+                        FINAL_OPTS+=("--directory")
+                    fi
+                    ;;
+                *)
+                    FINAL_OPTS+=("$opt")
+                    ;;
+            esac
+            i=$((i + 1))
+        done
+        SPAWN_OPTS=("${FINAL_OPTS[@]}")
+    else
+        SPAWN_OPTS+=("--directory=$(infer_host_directory)")
+    fi
+fi
+
+if [ "$SAW_DOUBLE_DASH" -eq 1 ]; then
+    SPAWN_OPTS+=("--")
+fi
+
+if [ "${#SPAWN_OPTS[@]}" -gt 0 ]; then
+    exec /usr/bin/flatpak-spawn "${SPAWN_OPTS[@]}" "$@"
+else
+    exec /usr/bin/flatpak-spawn "$@"
+fi
