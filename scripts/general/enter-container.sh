@@ -18,7 +18,40 @@ CONTAINER="${CONTAINER_NAME:-$DEFAULT_CONTAINER}"
 SOCKET="unix:///run/podman/podman.sock"
 TARGET_USER="${CONTAINER_USER:-$DEFAULT_USER}"
 
+usage() {
+    cat << EOF
+Usage: $(basename "$0") [OPTIONS] [COMMAND [ARGS...]]
+
+Enter or execute commands inside the Fedora snap container without sudo
+via the Podman system socket. Automatically starts the container on demand.
+
+Options:
+  --status                     Show container running/stopped status
+  --stop                       Stop the container cleanly
+  -h, --help                   Display this help message
+
+Usage modes:
+  $(basename "$0")                     Open an interactive login shell inside the container
+  $(basename "$0") COMMAND [ARGS...]   Execute a command inside the container
+
+Environment variables:
+  CONTAINER_USER               Target container user (default: ${DEFAULT_USER})
+  CONTAINER_NAME               Target container name (default: ${CONTAINER})
+
+Examples:
+  $(basename "$0")
+  $(basename "$0") snap list
+  $(basename "$0") gh auth login
+  $(basename "$0") --status
+  $(basename "$0") --stop
+EOF
+    exit 0
+}
+
 case "${1:-}" in
+    -h|--help)
+        usage
+        ;;
     --status)
         status=$(podman --remote --url "$SOCKET" inspect "$CONTAINER" --format '{{.State.Status}}' 2>/dev/null || echo "missing")
         echo "Container '$CONTAINER': $status"
