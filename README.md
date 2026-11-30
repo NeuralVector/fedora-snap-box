@@ -18,7 +18,7 @@ Running stock `snap-confine` inside a `--pid=host` container on an Atomic/OSTree
 | **Kernel SquashFS Mounts** | Fedora Atomic `/sbin` is read-only for `fuse.squashfuse` helpers | Removes `/usr/bin/squashfuse` inside container so `snapd` creates native kernel `squashfs` loop mounts; extracts `snappy.pp.bz2` directly from `snapd-selinux` onto the host. |
 | **Host Systemd Bridge** | Lets container `snapd` & `systemctl` talk to host PID 1 systemd | Wraps `/usr/bin/systemctl` with `SYSTEMD_IGNORE_CHROOT=1` and supervises `snapd` with `SNAPD_STANDBY_WAIT=999999h`. |
 | **Desktop Portal & Browser Integration** | Allows Snap applications (strict/classic) and CLI tools (`gh`, etc.) to open host web browsers | Custom [`files/container/usr/local/bin/xdg-open`](files/container/usr/local/bin/xdg-open) wrapper escapes snap scopes into sibling user cgroup before delegating to `flatpak-xdg-open`, preventing host `xdg-desktop-portal` from querying missing host `snap` binaries or failing on missing `.desktop` files. |
-| **RPM OverlayFS & Policy Protection** | Prevents RPM SELinux scriptlets from overwriting host kernel policy or freezing on relabels | `%__transaction_selinux %{nil}` + `%selinux_* %{nil}` in `/etc/rpm/macros.snap-box`; neutralized `/usr/local/sbin/{load_policy,fixfiles,semodule}` no-op wrappers preventing container packages from replacing host SELinux policy or crawling shared host mounts. |
+| **RPM OverlayFS & Policy Protection** | Prevents RPM SELinux scriptlets from overwriting host kernel policy or freezing on relabels | `%__transaction_selinux %{nil}` + `%selinux_* %{nil}` in `/etc/rpm/macros.snap-box`; neutralized `/usr/local/bin/{load_policy,fixfiles,semodule}` no-op wrappers preventing container packages from replacing host SELinux policy or crawling shared host mounts. |
 | **Clean Reboot Shutdown** | Prevents 45s `libpod-conmon-*.scope` hang when rebooting while container is running (Podman `#19815`) | `fedora-snap-box-shutdown.service` + `libpod-conmon-.scope.d` `After=` drop-in stops the container before `conmon` scope teardown. |
 | **100% Host Revertability** | Clean teardown restoring pre-setup host state | [`setup.sh`](setup.sh) records pre-existing host state in `/var/lib/fedora-snap-box.state`; [`revert.sh`](revert.sh) restores exact baseline. |
 
@@ -34,7 +34,7 @@ fedora-snap-box/
 ├── shim/
 │   └── snap-container-shim.c           # LD_PRELOAD shim for snap-confine & SELinux write guard
 ├── files/
-│   ├── container/                      # Static config/wrappers for container (/etc, /usr/local/{bin,sbin})
+│   ├── container/                      # Static config/wrappers for container (/etc, /usr/local/bin)
 │   └── host/                           # Static systemd drop-ins & shutdown unit for host
 └── scripts/
     ├── container/                      # Container-internal runtime & setup scripts
@@ -49,6 +49,15 @@ fedora-snap-box/
     └── apps/                           # Application-dedicated setup/compat scripts
         ├── setup-btop-snap.sh          # Install btop snap + telemetry plugs (--undo/--status)
         └── patch-ruby-snap.sh          # Fedora 45 OpenSSL 3 / CA cert compat for ruby snap
+└── tests/
+    ├── run-tests.sh                    # Master test runner (--fast, --all, --with-dnf, --with-revert)
+    ├── lib/assert.sh                   # Shared test assertions and container/host helpers
+    ├── 01-host-and-setup.sh            # Host state, systemd ordering, built image & manifest checks
+    ├── 02-container-env.sh             # Namespaces (--pid/cgroup/tz), /mnt/host rw, UID/GID & terminfo
+    ├── 03-shim-and-selinux.sh          # Preload shim scoping, MCS labels & SELinux kernel write guard
+    ├── 04-snapd-and-snaps.sh           # Snapd health, kernel squashfs, strict (btop) & classic snaps
+    ├── 05-portal-and-wrappers.sh       # enter-container, host-env, snap-host-bridge & xdg-open escape
+    └── 06-systemd-and-revert.sh        # systemctl wrapper, upgrade resilience & revert roundtrip
 ```
 
 ---
@@ -85,7 +94,15 @@ enter-container --stop     # Stop container cleanly when finished (no sudo)
   ./scripts/scenarios/snap-host-bridge.sh --apply <snap-name>
   ```
 
-### 4. Full Host Revert (100% Reversible)
+### 4. Verification Test Suite
+Run automated end-to-end tests covering host isolation, shim scoping, SELinux scriptlet safety, snaps, portal wrappers, and `systemctl` resilience:
+```bash
+sudo ./tests/run-tests.sh                # Safe non-destructive integration suite
+sudo ./tests/run-tests.sh --all          # Include ephemeral DNF policycoreutils/pcp-selinux & on-demand stop tests
+sudo ./tests/run-tests.sh --with-revert  # Opt-in destructive revert.sh -> setup.sh roundtrip
+```
+
+### 5. Full Host Revert (100% Reversible)
 ```bash
 sudo ./revert.sh
 ```
