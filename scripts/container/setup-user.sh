@@ -30,6 +30,12 @@ actual_home=$(printf '%s' "$passwd_entry" | cut -d: -f6)
 
 if [ -n "$target_password" ]; then
     printf '%s:%s\n' "$actual_user" "$target_password" | chpasswd
+else
+    # Replace '!' lock with '*' (still disables password login while allowing OpenSSH UsePAM=no key auth)
+    shadow_pw=$(awk -F: -v u="$actual_user" '$1 == u {print $2}' /etc/shadow 2>/dev/null || true)
+    if [ "$shadow_pw" = "!" ] || [ "$shadow_pw" = "!!" ]; then
+        usermod -p '*' "$actual_user" 2>/dev/null || true
+    fi
 fi
 
 if [ ! -d "/run/user/$target_uid" ]; then

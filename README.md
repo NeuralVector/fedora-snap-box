@@ -45,6 +45,7 @@ fedora-snap-box/
     │   ├── enter-container.sh          # Rootless entry via /run/podman/podman.sock
     │   └── host-env.sh                 # General host session/desktop env bridge
     ├── scenarios/                      # Scenario-specific opt-in bridges
+    │   ├── setup-ssh.sh                # Loopback OpenSSH bridge for Zed Remote / host SSH
     │   └── snap-host-bridge.sh         # Bridge host D-Bus/systemd-user into a strict snap
     └── apps/                           # Application-dedicated setup/compat scripts
         ├── setup-btop-snap.sh          # Install btop snap + telemetry plugs (--undo/--status)
@@ -88,6 +89,12 @@ enter-container --stop     # Stop container cleanly when finished (no sudo)
   ```bash
   enter-container sudo snap install --classic ruby
   ./scripts/apps/patch-ruby-snap.sh --apply
+  ```
+* **Connect Flatpak Zed (or host SSH) directly into the container environment:**
+  ```bash
+  ./scripts/scenarios/setup-ssh.sh --apply
+  # Then in Zed: Command Palette -> "projects: open remote" -> fedora-snap-box
+  # Open project under /mnt/host/var/home/<user>/...
   ```
 * **Bridge host session sockets to a specific strict snap (`uvenv_dev`, etc.):**
   ```bash
