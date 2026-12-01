@@ -61,42 +61,19 @@ for u in /home/*; do
     fi
 done
 
-# 6. Supervise snapd (and optional dedicated sshd) without socket activation idle exit
+# 6. Supervise snapd without socket activation idle exit
 STOP_REQUESTED=0
 SNAPD_SUPERVISOR_PID=""
-SSHD_SUPERVISOR_PID=""
 
 cleanup() {
     STOP_REQUESTED=1
-    [ -n "$SSHD_SUPERVISOR_PID" ] && pkill -TERM -P "$SSHD_SUPERVISOR_PID" 2>/dev/null || true
-    [ -n "$SSHD_SUPERVISOR_PID" ] && kill "$SSHD_SUPERVISOR_PID" 2>/dev/null || true
     [ -n "$SNAPD_SUPERVISOR_PID" ] && pkill -TERM -P "$SNAPD_SUPERVISOR_PID" 2>/dev/null || true
     [ -n "$SNAPD_SUPERVISOR_PID" ] && kill "$SNAPD_SUPERVISOR_PID" 2>/dev/null || true
-    if [ -f /run/snap-box-sshd.pid ]; then
-        kill "$(cat /run/snap-box-sshd.pid 2>/dev/null || true)" 2>/dev/null || true
-    fi
     pkill -TERM -P $$ 2>/dev/null || true
     wait 2>/dev/null || true
     exit 0
 }
 trap cleanup TERM INT
-
-if [ -f /etc/ssh/snap-box-sshd.enabled ] && [ -x /usr/sbin/sshd ] && [ -f /etc/ssh/sshd_config.snap-box ]; then
-    (
-        if [ ! -f /etc/ssh/snap_box_host_ed25519_key ]; then
-            ssh-keygen -t ed25519 -N "" -f /etc/ssh/snap_box_host_ed25519_key >/dev/null 2>&1 || true
-        fi
-        while [ "$STOP_REQUESTED" -eq 0 ]; do
-            [ -f /etc/ssh/snap-box-sshd.enabled ] || break
-            /usr/sbin/sshd -D -e -f /etc/ssh/sshd_config.snap-box >/dev/null 2>&1 &
-            ssh_child=$!
-            wait "$ssh_child" || true
-            [ "$STOP_REQUESTED" -eq 1 ] && break
-            sleep 1
-        done
-    ) &
-    SSHD_SUPERVISOR_PID=$!
-fi
 
 (
     while [ "$STOP_REQUESTED" -eq 0 ]; do

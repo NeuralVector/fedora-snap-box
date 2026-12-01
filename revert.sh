@@ -120,11 +120,6 @@ cleanup_container_and_snapd() {
 
 cleanup_wrappers_and_image() {
     echo "[*] Removing host wrappers & config..."
-    local script_dir
-    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    if [ -f "$script_dir/scripts/scenarios/setup-ssh.sh" ]; then
-        bash "$script_dir/scripts/scenarios/setup-ssh.sh" --revert >/dev/null 2>&1 || true
-    fi
     rm -f /usr/local/bin/enter-container /usr/local/bin/host-env "$CONF_FILE"
 
     if [ "$KEEP_IMAGE" = "false" ]; then

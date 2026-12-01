@@ -116,6 +116,7 @@ img_check=$(pod_cmd run --rm "$IMAGE_NAME" bash -c '
     err=0
     if rpm -q gcc >/dev/null 2>&1; then echo "gcc_installed"; err=1; fi
     if rpm -q glibc-devel >/dev/null 2>&1; then echo "glibc_devel_installed"; err=1; fi
+    if rpm -q openssh-server >/dev/null 2>&1; then echo "openssh_server_preinstalled"; err=1; fi
     if [ -e /usr/bin/squashfuse ]; then echo "squashfuse_present"; err=1; fi
     if [ ! -L /snap ]; then echo "snap_symlink_missing"; err=1; fi
     for pkg in snapd flatpak-xdg-utils wl-clipboard ncurses; do

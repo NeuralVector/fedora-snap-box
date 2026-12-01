@@ -24,7 +24,6 @@ START_ON_SETUP=false
 PREINSTALLED_PACKAGES=(
     snapd
     openssh-clients
-    openssh-server
     sudo
     procps-ng
     which

@@ -77,10 +77,10 @@ if [ -z "$status" ]; then
 fi
 if [ "$status" != "running" ]; then
     podman --remote --url "$SOCKET" start "$CONTAINER" >/dev/null
-    # Wait briefly for container-init to bring up snapd socket (and optional sshd) on cold start
+    # Wait briefly for container-init to bring up snapd socket on cold start
     podman --remote --url "$SOCKET" exec "$CONTAINER" bash -c '
         for _ in $(seq 1 30); do
-            [ -S /run/snapd.socket ] && { [ ! -f /etc/ssh/snap-box-sshd.enabled ] || [ -s /run/snap-box-sshd.pid ]; } && break
+            [ -S /run/snapd.socket ] && break
             sleep 0.1
         done
     ' 2>/dev/null || true

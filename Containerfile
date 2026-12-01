@@ -3,7 +3,7 @@
 # ==============================================================================
 FROM registry.fedoraproject.org/fedora:45
 
-ARG PREINSTALLED_PACKAGES="snapd openssh-clients openssh-server sudo procps-ng which flatpak-xdg-utils wl-clipboard ncurses"
+ARG PREINSTALLED_PACKAGES="snapd openssh-clients sudo procps-ng which flatpak-xdg-utils wl-clipboard ncurses"
 
 ENV SYSTEMD_IGNORE_CHROOT=1 \
     SNAPD_STANDBY_WAIT=999999h \
@@ -40,12 +40,12 @@ RUN chmod 0755 /usr/local/bin/systemctl-wrapper.sh && \
     ln -sf /usr/local/bin/systemctl-wrapper.sh /usr/bin/systemctl
 
 # Static container configuration (/etc/environment, /etc/ld.so.preload,
-# /etc/snap-container-env, /etc/profile.d/*, /etc/rpm/*, /etc/ssh/*, /etc/sudoers.d/*,
+# /etc/snap-container-env, /etc/profile.d/*, /etc/rpm/*, /etc/sudoers.d/*,
 # /usr/local/bin/{xdg-open,flatpak-spawn,load_policy,fixfiles,semodule})
 COPY --chown=root:root files/container/ /
 RUN chmod 0644 /etc/environment /etc/ld.so.preload /etc/snap-container-env \
                /etc/profile.d/snapd.sh /etc/profile.d/xdg-runtime-dir.sh \
-               /etc/rpm/macros.snap-box /etc/ssh/sshd_config.snap-box && \
+               /etc/rpm/macros.snap-box && \
     chmod 0440 /etc/sudoers.d/99-wheel-nopasswd && \
     chmod 0755 /usr/local/bin/xdg-open \
                /usr/local/bin/flatpak-spawn \

@@ -211,41 +211,48 @@ else
     pass_test "snap-host-bridge --revert left zero residual bridge directories"
 fi
 
-# 6. setup-ssh scenario script test (loopback OpenSSH integration for IDEs / host)
+# 6. setup-ssh scenario script test (standalone loopback OpenSSH helper on port 2222)
 ssh_script="$REPO_DIR/scripts/scenarios/setup-ssh.sh"
 assert_cmd "setup-ssh.sh --help exits 0" as_host_user "bash '$ssh_script' --help >/dev/null"
 assert_cmd "setup-ssh.sh --status exits 0" as_host_user "bash '$ssh_script' --status >/dev/null"
 
-ssh_was_enabled=$(in_container_root "[ -f /etc/ssh/snap-box-sshd.enabled ] && echo 1 || echo 0")
-restore_ssh_state() {
-    if [ "$ssh_was_enabled" -eq 1 ]; then
-        as_host_user "bash '$ssh_script' --apply >/dev/null 2>&1 || true"
-    else
-        as_host_user "bash '$ssh_script' --revert >/dev/null 2>&1 || true"
-    fi
-}
-trap restore_ssh_state EXIT
+has_openssh_srv=$(in_container_root "rpm -q openssh-server >/dev/null 2>&1 && echo 1 || echo 0")
+if [ "$has_openssh_srv" -eq 1 ] || [ "${WITH_EPHEMERAL_DNF:-false}" = "true" ]; then
+    ssh_was_enabled=$(in_container_root "[ -f /etc/ssh/sshd_config.snap-box ] && echo 1 || echo 0")
+    restore_ssh_state() {
+        if [ "$ssh_was_enabled" -eq 1 ]; then
+            as_host_user "bash '$ssh_script' --apply >/dev/null 2>&1 || true"
+        else
+            as_host_user "bash '$ssh_script' --revert >/dev/null 2>&1 || true"
+        fi
+    }
+    trap restore_ssh_state EXIT
 
-assert_cmd "setup-ssh.sh --apply configures container sshd and host ~/.ssh" \
-    as_host_user "bash '$ssh_script' --apply >/dev/null"
-ssh_st=$(as_host_user "bash '$ssh_script' --status" 2>&1 || true)
-assert_contains "$ssh_st" "sshd running   : yes" "setup-ssh --status reports running container sshd"
-assert_contains "$ssh_st" "configured" "setup-ssh --status reports host SSH config"
+    assert_cmd "setup-ssh.sh --apply configures standalone container sshd and host ~/.ssh" \
+        as_host_user "bash '$ssh_script' --apply >/dev/null"
+    ssh_st=$(as_host_user "bash '$ssh_script' --status" 2>&1 || true)
+    assert_contains "$ssh_st" "sshd running   : yes" "setup-ssh --status reports running container sshd"
+    assert_contains "$ssh_st" "configured" "setup-ssh --status reports host SSH config"
+    assert_cmd "setup-ssh listens on loopback port 2222 by default" \
+        in_container_root "grep -q '^Port 2222$' /etc/ssh/sshd_config.snap-box"
 
-ssh_probe=$(as_host_user "ssh -o ConnectTimeout=5 '$CONTAINER_NAME' 'printf \"%s|%s|%s|%s\n\" \"\$(id -u)\" \"\$(id -g)\" \"\$XDG_RUNTIME_DIR\" \"\$PATH\"'" 2>/dev/null || true)
-assert_contains "$ssh_probe" "$HOST_UID|$HOST_GID|/run/user/$HOST_UID|" "ssh '$CONTAINER_NAME' logs in as matching UID:GID with XDG_RUNTIME_DIR"
-assert_contains "$ssh_probe" "/snap/bin" "ssh '$CONTAINER_NAME' includes /snap/bin in PATH"
+    ssh_probe=$(as_host_user "ssh -o ConnectTimeout=5 '$CONTAINER_NAME' 'printf \"%s|%s|%s|%s\n\" \"\$(id -u)\" \"\$(id -g)\" \"\$XDG_RUNTIME_DIR\" \"\$PATH\"'" 2>/dev/null || true)
+    assert_contains "$ssh_probe" "$HOST_UID|$HOST_GID|/run/user/$HOST_UID|" "ssh '$CONTAINER_NAME' logs in as matching UID:GID with XDG_RUNTIME_DIR"
+    assert_contains "$ssh_probe" "/snap/bin" "ssh '$CONTAINER_NAME' includes /snap/bin in PATH"
 
-sftp_out=$(as_host_user "echo 'pwd' | sftp -b - '$CONTAINER_NAME' 2>&1" || true)
-assert_contains "$sftp_out" "Remote working directory:" "sftp '$CONTAINER_NAME' subsystem works cleanly"
+    sftp_out=$(as_host_user "echo 'pwd' | sftp -b - '$CONTAINER_NAME' 2>&1" || true)
+    assert_contains "$sftp_out" "Remote working directory:" "sftp '$CONTAINER_NAME' subsystem works cleanly"
 
-assert_cmd "setup-ssh.sh --revert cleanly removes SSH config and stops sshd" \
-    as_host_user "bash '$ssh_script' --revert >/dev/null"
-ssh_reverted_st=$(as_host_user "bash '$ssh_script' --status" 2>&1 || true)
-assert_contains "$ssh_reverted_st" "sshd running   : no" "setup-ssh --revert stops container sshd"
-assert_contains "$ssh_reverted_st" "not configured" "setup-ssh --revert cleans host SSH config"
+    assert_cmd "setup-ssh.sh --revert cleanly removes SSH config and stops sshd" \
+        as_host_user "bash '$ssh_script' --revert >/dev/null"
+    ssh_reverted_st=$(as_host_user "bash '$ssh_script' --status" 2>&1 || true)
+    assert_contains "$ssh_reverted_st" "sshd running   : no" "setup-ssh --revert stops container sshd"
+    assert_contains "$ssh_reverted_st" "not configured" "setup-ssh --revert cleans host SSH config"
 
-restore_ssh_state
-trap - EXIT
+    restore_ssh_state
+    trap - EXIT
+else
+    skip_test "setup-ssh live apply/connect test skipped (openssh-server not preinstalled; pass --with-dnf)"
+fi
 
 suite_summary
