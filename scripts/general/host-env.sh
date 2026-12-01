@@ -92,7 +92,19 @@ mount_host_paths() {
         local dst="${pair##*:}"
         run_in_container_root "
             if [ -d '$src' ]; then
-                mkdir -p '$dst'
+                if [[ '$dst' == '/home/$CONTAINER_USER/'* ]]; then
+                    c_uid=\$(id -u '$CONTAINER_USER')
+                    c_gid=\$(id -g '$CONTAINER_USER')
+                    cur='/home/$CONTAINER_USER'
+                    rel='${dst#/home/$CONTAINER_USER/}'
+                    IFS='/' read -ra parts <<< \"\$rel\"
+                    for part in \"\${parts[@]}\"; do
+                        cur=\"\$cur/\$part\"
+                        [ -d \"\$cur\" ] || install -d -m 0755 -o \"\$c_uid\" -g \"\$c_gid\" \"\$cur\"
+                    done
+                else
+                    mkdir -p '$dst'
+                fi
                 if ! mountpoint -q '$dst'; then
                     mount --bind '$src' '$dst'
                     echo '    + Mounted $src -> $dst'

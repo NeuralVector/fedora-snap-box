@@ -186,6 +186,8 @@ if [ "$was_mounted" -eq 0 ]; then
     assert_cmd "host-env --revert cleanly unmounts overlays" as_host_user "host-env --revert >/dev/null"
     reverted_st=$(as_host_user "host-env --status" 2>&1 || true)
     assert_contains "$reverted_st" "Total active overlays: 0 /" "host-env --revert restores 0 active overlays"
+    share_owner=$(in_container_root "stat -c '%u' '/home/$TARGET_USER/.local/share' 2>/dev/null || echo '$HOST_UID'")
+    assert_eq "$share_owner" "$HOST_UID" "host-env leaves ~/.local/share owned by container user (not root)"
     trap - EXIT
 else
     skip_test "host-env --mount/--revert cycle skipped (overlays already active prior to test)"
