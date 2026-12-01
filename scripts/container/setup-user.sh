@@ -10,17 +10,26 @@ target_uid="$2"
 target_gid="$3"
 IFS= read -r target_password || true
 
-if ! id "$target_user" >/dev/null 2>&1; then
-    if ! getent group "$target_gid" >/dev/null 2>&1; then
-        grp_name="$target_user"
-        getent group "$grp_name" >/dev/null 2>&1 && grp_name="host-$target_gid"
-        groupadd -g "$target_gid" "$grp_name"
-    fi
-    useradd -m -u "$target_uid" -g "$target_gid" -G wheel -s /bin/bash "$target_user"
+if ! getent group "$target_gid" >/dev/null 2>&1; then
+    grp_name="$target_user"
+    getent group "$grp_name" >/dev/null 2>&1 && grp_name="host-$target_gid"
+    groupadd -g "$target_gid" "$grp_name"
 fi
 
+if ! getent passwd "$target_uid" >/dev/null 2>&1; then
+    user_name="$target_user"
+    if id "$user_name" >/dev/null 2>&1; then
+        user_name="host-$target_uid"
+    fi
+    useradd -m -u "$target_uid" -g "$target_gid" -G wheel -s /bin/bash "$user_name"
+fi
+
+passwd_entry=$(getent passwd "$target_uid")
+actual_user="${passwd_entry%%:*}"
+actual_home=$(printf '%s' "$passwd_entry" | cut -d: -f6)
+
 if [ -n "$target_password" ]; then
-    printf '%s:%s\n' "$target_user" "$target_password" | chpasswd
+    printf '%s:%s\n' "$actual_user" "$target_password" | chpasswd
 fi
 
 if [ ! -d "/run/user/$target_uid" ]; then
@@ -35,7 +44,7 @@ if [ -n "$ctx" ]; then
 /root/snap(/.*)?       $ctx
 /home/[^/]+/snap(/.*)? $ctx
 EOF
-    if [ -d "/home/$target_user/snap" ]; then
-        chcon -R "$ctx" "/home/$target_user/snap" 2>/dev/null || true
+    if [ -n "$actual_home" ] && [ -d "$actual_home/snap" ]; then
+        chcon -R "$ctx" "$actual_home/snap" 2>/dev/null || true
     fi
 fi

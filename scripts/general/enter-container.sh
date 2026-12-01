@@ -7,7 +7,6 @@ set -euo pipefail
 
 CONF_FILE="/etc/fedora-snap-box.conf"
 DEFAULT_CONTAINER="fedora-snap-box"
-DEFAULT_USER="${USER:-anish}"
 
 if [ -f "$CONF_FILE" ]; then
     # shellcheck source=/dev/null
@@ -16,14 +15,15 @@ fi
 
 CONTAINER="${CONTAINER_NAME:-$DEFAULT_CONTAINER}"
 SOCKET="unix:///run/podman/podman.sock"
-TARGET_USER="${CONTAINER_USER:-$DEFAULT_USER}"
 
 usage() {
     cat << EOF
 Usage: $(basename "$0") [OPTIONS] [COMMAND [ARGS...]]
 
-Enter or execute commands inside the Fedora snap container without sudo
-via the Podman system socket. Automatically starts the container on demand.
+Enter or execute commands inside the Fedora snap container as a user matching
+your host UID and GID via the Podman system socket. Prompts to create the
+user inside the container if it does not exist yet, and automatically starts
+the container on demand.
 
 Options:
   --status                     Show container running/stopped status
@@ -35,7 +35,7 @@ Usage modes:
   $(basename "$0") COMMAND [ARGS...]   Execute a command inside the container
 
 Environment variables:
-  CONTAINER_USER               Target container user (default: ${DEFAULT_USER})
+  CONTAINER_USER               Override target user, UID, or UID:GID (default: host UID:GID)
   CONTAINER_NAME               Target container name (default: ${CONTAINER})
 
 Examples:
@@ -86,37 +86,146 @@ if [ "$status" != "running" ]; then
     ' 2>/dev/null || true
 fi
 
+resolve_requested_identity() {
+    local spec="${CONTAINER_USER:-}"
+    if [ -z "$spec" ]; then
+        REQ_UID=$(id -u)
+        REQ_GID=$(id -g)
+        REQ_NAME=$(id -un 2>/dev/null || printf 'host-%s' "$REQ_UID")
+        return 0
+    fi
+
+    local entry=""
+    if [[ "$spec" =~ ^([0-9]+):([0-9]+)$ ]]; then
+        REQ_UID="${BASH_REMATCH[1]}"
+        REQ_GID="${BASH_REMATCH[2]}"
+        entry=$(podman --remote --url "$SOCKET" exec "$CONTAINER" getent passwd "$REQ_UID" 2>/dev/null || getent passwd "$REQ_UID" 2>/dev/null || true)
+        REQ_NAME="${entry%%:*}"
+        REQ_NAME="${REQ_NAME:-host-$REQ_UID}"
+        return 0
+    fi
+
+    if [[ "$spec" =~ ^[0-9]+$ ]]; then
+        REQ_UID="$spec"
+        entry=$(podman --remote --url "$SOCKET" exec "$CONTAINER" getent passwd "$REQ_UID" 2>/dev/null || getent passwd "$REQ_UID" 2>/dev/null || true)
+        if [ -z "$entry" ]; then
+            echo "Error: UID '$REQ_UID' does not exist in container '$CONTAINER' or on the host (use UID:GID to create)." >&2
+            exit 1
+        fi
+        IFS=: read -r REQ_NAME _ _ REQ_GID _ _ _ <<< "$entry"
+        return 0
+    fi
+
+    entry=$(podman --remote --url "$SOCKET" exec "$CONTAINER" getent passwd "$spec" 2>/dev/null || getent passwd "$spec" 2>/dev/null || true)
+    if [ -z "$entry" ]; then
+        echo "Error: User '$spec' does not exist in container '$CONTAINER' or on the host." >&2
+        exit 1
+    fi
+    IFS=: read -r REQ_NAME _ REQ_UID REQ_GID _ _ _ <<< "$entry"
+}
+
+probe_user_in_container() {
+    local req_uid="$1"
+    local req_gid="$2"
+    podman --remote --url "$SOCKET" exec "$CONTAINER" bash -c '
+        pw=$(getent passwd "$1" 2>/dev/null || true)
+        gr=$(getent group "$2" 2>/dev/null || true)
+        if [ -n "$pw" ]; then
+            IFS=: read -r u _ uid gid _ home _ <<< "$pw"
+            printf "FOUND|%s|%s|%s|%s|%s\n" "$u" "$uid" "$gid" "$home" "${gr:+1}"
+        else
+            printf "MISSING|||||%s\n" "${gr:+1}"
+        fi
+    ' _ "$req_uid" "$req_gid"
+}
+
+prompt_create_user() {
+    local kind="$1"
+    local req_name="$2"
+    local req_uid="$3"
+    local req_gid="$4"
+    local reply=""
+
+    if [ "$kind" = "user" ]; then
+        printf "User '%s' (UID: %s, GID: %s) does not exist in container '%s'.\n" \
+            "$req_name" "$req_uid" "$req_gid" "$CONTAINER" >&2
+    else
+        printf "Group (GID: %s) for user '%s' (UID: %s) does not exist in container '%s'.\n" \
+            "$req_gid" "$req_name" "$req_uid" "$CONTAINER" >&2
+    fi
+
+    if [ -t 0 ]; then
+        read -r -p "Create it in container '$CONTAINER'? [Y/n]: " reply || return 1
+        reply="${reply:-y}"
+    else
+        printf "Create it in container '%s'? [y/N]: " "$CONTAINER" >&2
+        if ! read -r reply; then
+            printf "\n" >&2
+            return 1
+        fi
+        printf "\n" >&2
+    fi
+
+    case "$reply" in
+        [yY]|[yY][eE][sS]) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+resolve_requested_identity
+
+IFS='|' read -r ctr_state ctr_user _ ctr_gid ctr_home ctr_has_grp <<< "$(probe_user_in_container "$REQ_UID" "$REQ_GID")"
+if [ "$ctr_state" != "FOUND" ] || [ -z "$ctr_has_grp" ]; then
+    prompt_kind="user"
+    [ "$ctr_state" = "FOUND" ] && prompt_kind="group"
+    if ! prompt_create_user "$prompt_kind" "$REQ_NAME" "$REQ_UID" "$REQ_GID"; then
+        echo "Aborted: matching container user/group was not created." >&2
+        exit 1
+    fi
+    printf '\n' | podman --remote --url "$SOCKET" exec -i "$CONTAINER" \
+        /usr/local/bin/setup-user.sh "$REQ_NAME" "$REQ_UID" "$REQ_GID"
+    IFS='|' read -r ctr_state ctr_user _ ctr_gid ctr_home ctr_has_grp <<< "$(probe_user_in_container "$REQ_UID" "$REQ_GID")"
+fi
+
+EXEC_USER="$REQ_UID:$REQ_GID"
+if [ -n "${ctr_user:-}" ] && [ "${ctr_gid:-}" = "$REQ_GID" ]; then
+    # Passing container username preserves /etc/group supplementary memberships (e.g. wheel).
+    EXEC_USER="$ctr_user"
+fi
+
 TTY_FLAG=""
 [ -t 0 ] && [ -t 1 ] && TTY_FLAG="-t"
 
-WORKDIR="/home/$TARGET_USER"
-[ "$TARGET_USER" = "root" ] && WORKDIR="/root"
-
-TARGET_UID=$(podman --remote --url "$SOCKET" exec "$CONTAINER" id -u "$TARGET_USER" 2>/dev/null || echo 1000)
+WORKDIR="${ctr_home:-}"
+if [ -z "$WORKDIR" ]; then
+    [ "$REQ_UID" -eq 0 ] && WORKDIR="/root" || WORKDIR="/home/$REQ_NAME"
+fi
 
 ENV_ARGS=(
     -e "LANG=C.UTF-8"
     -e "LC_ALL=C.UTF-8"
-    -e "XDG_RUNTIME_DIR=/run/user/$TARGET_UID"
 )
+if [ "$REQ_UID" -ne 0 ] || [ -d "/run/user/$REQ_UID" ]; then
+    ENV_ARGS+=(-e "XDG_RUNTIME_DIR=/run/user/$REQ_UID")
+fi
 [ -n "${TERM:-}" ] && ENV_ARGS+=(-e "TERM=$TERM")
 [ -n "${COLORTERM:-}" ] && ENV_ARGS+=(-e "COLORTERM=$COLORTERM")
 [ -n "${WAYLAND_DISPLAY:-}" ] && ENV_ARGS+=(-e "WAYLAND_DISPLAY=$WAYLAND_DISPLAY")
 if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
     ENV_ARGS+=(-e "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS")
-elif [ -S "/run/user/$TARGET_UID/bus" ]; then
-    ENV_ARGS+=(-e "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$TARGET_UID/bus")
+elif [ -S "/run/user/$REQ_UID/bus" ]; then
+    ENV_ARGS+=(-e "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$REQ_UID/bus")
 fi
 
 if [ $# -eq 0 ]; then
     exec podman --remote --url "$SOCKET" exec -i $TTY_FLAG \
-        --user "$TARGET_USER" \
+        --user "$EXEC_USER" \
         --workdir "$WORKDIR" \
         "${ENV_ARGS[@]}" \
         "$CONTAINER" bash -l
 else
     exec podman --remote --url "$SOCKET" exec -i $TTY_FLAG \
-        --user "$TARGET_USER" \
+        --user "$EXEC_USER" \
         --workdir "$WORKDIR" \
         "${ENV_ARGS[@]}" \
         -e "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/snap/bin:/var/lib/snapd/snap/bin" \

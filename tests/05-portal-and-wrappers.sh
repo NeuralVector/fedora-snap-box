@@ -33,6 +33,50 @@ assert_contains "$env_out" "DBUS_SESSION_BUS_ADDRESS=" "enter-container forwards
 assert_contains "$env_out" "WAYLAND_DISPLAY=wayland-1" "enter-container forwards WAYLAND_DISPLAY"
 assert_contains "$env_out" "/snap/bin" "enter-container sets /snap/bin in PATH"
 
+# 1b. enter-container host UID/GID matching & missing-user creation prompt
+if [ "$(id -u)" -eq 0 ]; then
+    root_entry=$(enter-container bash -c 'printf "%s:%s:%s\n" "$(id -u)" "$(id -g)" "$HOME"' 2>/dev/null || true)
+    assert_eq "$root_entry" "0:0:/root" "enter-container executed as host root enters container as UID 0 GID 0"
+
+    override_user_uid=$(CONTAINER_USER="$HOST_USER" enter-container id -u 2>/dev/null || true)
+    assert_eq "$override_user_uid" "$HOST_UID" "CONTAINER_USER=$HOST_USER overrides root caller UID"
+fi
+
+host_entry=$(as_host_user 'enter-container bash -c "printf \"%s:%s\n\" \"\$(id -u)\" \"\$(id -g)\""' 2>/dev/null || true)
+assert_eq "$host_entry" "$HOST_UID:$HOST_GID" "enter-container executed as $HOST_USER enters container with matching $HOST_UID:$HOST_GID"
+
+override_root_uid=$(as_host_user 'CONTAINER_USER=root enter-container id -u' 2>/dev/null || true)
+assert_eq "$override_root_uid" "0" "CONTAINER_USER=root overrides non-root caller UID"
+
+piped_echo=$(as_host_user 'printf "piped-ok\n" | enter-container cat' 2>/dev/null || true)
+assert_eq "$piped_echo" "piped-ok" "enter-container preserves stdin pipe for existing container users"
+
+decline_rc=0
+decline_out=$(printf 'n\n' | CONTAINER_USER=62998:62998 enter-container id 2>&1) || decline_rc=$?
+assert_contains "$decline_out" "does not exist in container" "enter-container prompts when container UID/GID is missing"
+if [ "$decline_rc" -ne 0 ] && ! in_container_root "getent passwd 62998 >/dev/null 2>&1"; then
+    pass_test "enter-container aborts without creating declined user 62998"
+else
+    fail_test "enter-container aborts without creating declined user 62998 (rc=$decline_rc)"
+fi
+
+eof_rc=0
+CONTAINER_USER=62998:62998 enter-container id </dev/null >/dev/null 2>&1 || eof_rc=$?
+if [ "$eof_rc" -ne 0 ] && ! in_container_root "getent passwd 62998 >/dev/null 2>&1"; then
+    pass_test "enter-container aborts cleanly on EOF without creating user 62998"
+else
+    fail_test "enter-container aborts cleanly on EOF without creating user 62998 (rc=$eof_rc)"
+fi
+
+cleanup_test_user_62997() {
+    in_container_root 'userdel -r host-62997 >/dev/null 2>&1 || true; groupdel host-62997 >/dev/null 2>&1 || true; rm -rf /home/host-62997 /run/user/62997' >/dev/null 2>&1 || true
+}
+trap cleanup_test_user_62997 EXIT
+accept_out=$(printf 'y\n' | CONTAINER_USER=62997:62997 enter-container bash -c 'printf "%s:%s:%s\n" "$(id -u)" "$(id -g)" "$HOME"' 2>/dev/null || true)
+assert_eq "$accept_out" "62997:62997:/home/host-62997" "enter-container creates missing UID:GID user on prompt confirmation and enters as it"
+cleanup_test_user_62997
+trap - EXIT
+
 # Optional non-disruptive on-demand stop/auto-start lifecycle test (skip by default if interactive sessions active)
 if [ "$TEST_ON_DEMAND" = "true" ]; then
     assert_cmd "enter-container --stop stops container" as_host_user "enter-container --stop >/dev/null"
