@@ -63,6 +63,9 @@ heal_out=$(pod_cmd run --rm --privileged --pid=host \
 assert_contains "$heal_out" "HEAL_OK" "systemctl wrapper handles systemd RPM overwrite and container-init re-wrap cleanly"
 assert_not_contains "$heal_out" "offline" "Simulated upgraded systemctl still connects to host PID 1 systemd"
 
+assert_cmd "RPM macros exclude /usr/bin/squashfuse across dnf upgrades" \
+    in_container_root "grep -q '/usr/bin/squashfuse' /etc/rpm/macros.snap-box && grep -q '/usr/bin/squashfuse_ll' /etc/rpm/macros.snap-box"
+
 # 5. Optional full destructive revert & re-deploy verification (--with-revert)
 if [ "$WITH_REVERT" = "true" ]; then
     if [ "$(id -u)" -ne 0 ]; then

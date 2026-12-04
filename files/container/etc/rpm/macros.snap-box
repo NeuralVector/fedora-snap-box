@@ -7,5 +7,5 @@
 %selinux_set_booleans("s:") %{nil}
 %selinux_unset_booleans("s:") %{nil}
 
-# Preserve SELinux no-op stubs and xdg-open wrapper across RPM upgrades
-%_netsharedpath /usr/bin/load_policy:/usr/bin/fixfiles:/usr/bin/semodule:/usr/sbin/load_policy:/usr/sbin/fixfiles:/usr/sbin/semodule:/usr/bin/xdg-open
+# Preserve SELinux no-op stubs, xdg-open wrapper, and squashfuse absence across RPM upgrades
+%_netsharedpath /usr/bin/load_policy:/usr/bin/fixfiles:/usr/bin/semodule:/usr/sbin/load_policy:/usr/sbin/fixfiles:/usr/sbin/semodule:/usr/bin/xdg-open:/usr/bin/squashfuse:/usr/bin/squashfuse_ll:/usr/sbin/squashfuse:/usr/sbin/squashfuse_ll

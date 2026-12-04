@@ -34,6 +34,12 @@ else
     skip_test "No snaps mounted yet to verify squashfs mount type"
 fi
 
+assert_cmd "Container keeps /usr/bin/squashfuse and squashfuse_ll removed" \
+    in_container_root "! test -e /usr/bin/squashfuse && ! test -e /usr/bin/squashfuse_ll"
+
+fuse_units=$(grep -l '^Type=fuse\.squashfuse$' /etc/systemd/system/var-lib-snapd-snap-*.mount 2>/dev/null || true)
+assert_eq "$fuse_units" "" "All host systemd snap .mount units use kernel squashfs (no Type=fuse.squashfuse)"
+
 # 3. Strict snap verification (btop)
 if in_container_root "snap list btop >/dev/null 2>&1"; then
     btop_conns=$(in_container_user "snap connections btop" 2>/dev/null || true)

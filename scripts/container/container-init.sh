@@ -48,6 +48,21 @@ for cmd in load_policy fixfiles semodule; do
     fi
 done
 
+# 4b. Ensure squashfuse binaries remain absent so snapd uses native kernel squashfs mounts,
+# and heal any host .mount units accidentally written with Type=fuse.squashfuse.
+rm -f /usr/bin/squashfuse /usr/bin/squashfuse_ll /usr/sbin/squashfuse /usr/sbin/squashfuse_ll 2>/dev/null || true
+healed_mounts=0
+for munit in /etc/systemd/system/var-lib-snapd-snap-*.mount; do
+    [ -f "$munit" ] || continue
+    if grep -q '^Type=fuse\.squashfuse$' "$munit" 2>/dev/null; then
+        sed -i 's/^Type=fuse\.squashfuse$/Type=squashfs/; s/,allow_other$//; s/,allow_other,/,/' "$munit" 2>/dev/null || true
+        healed_mounts=1
+    fi
+done
+if [ "$healed_mounts" -eq 1 ] && [ -x /usr/local/bin/systemctl ]; then
+    /usr/local/bin/systemctl daemon-reload >/dev/null 2>&1 || true
+fi
+
 # 5. Ensure /run/user/<uid> directories exist with 0700 permissions (skip if host-mounted)
 for u in /home/*; do
     if [ -d "$u" ]; then

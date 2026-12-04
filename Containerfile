@@ -30,7 +30,7 @@ RUN BUILD_DEPS="" && \
     if [ -n "$BUILD_DEPS" ]; then dnf remove -y $BUILD_DEPS; fi && \
     dnf clean all && \
     ln -sf /var/lib/snapd/snap /snap && \
-    rm -f /usr/bin/squashfuse
+    rm -f /usr/bin/squashfuse /usr/bin/squashfuse_ll
 
 # Preserve stock systemctl and wrap it with SYSTEMD_IGNORE_CHROOT=1
 COPY scripts/container/systemctl-wrapper.sh /usr/local/bin/systemctl-wrapper.sh
