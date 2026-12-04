@@ -92,6 +92,8 @@ if in_container_root "snap list anta-i7z >/dev/null 2>&1"; then
     core_snap_out=$(in_container_user "anta-i7z.run --help 2>&1" || true)
     assert_not_contains "$core_snap_out" "GLIBC_" "Legacy 'core' snap 'anta-i7z' loads preload shim without GLIBC version mismatch"
     assert_contains "$core_snap_out" "i7z" "Legacy 'core' snap 'anta-i7z.run --help' runs cleanly"
+    assert_cmd "Legacy 'core' snap 'anta-i7z' sees host kernel modules for modprobe msr" \
+        in_container_root "snap run --shell anta-i7z.run -c 'modprobe msr'"
 fi
 
 # 5. App helper scripts (--help & --status)

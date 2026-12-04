@@ -250,6 +250,9 @@ deploy_container() {
     fi
 
     echo "[*] Starting container '$CONTAINER_NAME' (--pid=host --cgroupns=host)..."
+    local extra_mounts=()
+    [ -d /lib/modules ] && extra_mounts+=(-v /lib/modules:/lib/modules:ro)
+
     podman run -d --name "$CONTAINER_NAME" \
         --privileged \
         --pid=host \
@@ -268,6 +271,7 @@ deploy_container() {
         -v "$host_runtime_dir:$host_runtime_dir:rw,rslave" \
         -v /dev:/dev:rw \
         -v /:/mnt/host:rslave \
+        "${extra_mounts[@]}" \
         "$IMAGE_NAME"
 
     sleep 2

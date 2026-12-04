@@ -68,4 +68,10 @@ else
     fail_test "Container terminfo failed for xterm-256color (got '$colors')"
 fi
 
+# 8. Host /lib/modules mounted read-only (for snaps/tools running modprobe)
+if [ -d "/lib/modules/$(uname -r)" ]; then
+    assert_cmd "Container sees host /lib/modules/$(uname -r)/modules.dep.bin read-only" \
+        in_container_root "test -r '/lib/modules/$(uname -r)/modules.dep.bin' && ! touch '/lib/modules/.fsb_ro_test' 2>/dev/null"
+fi
+
 suite_summary

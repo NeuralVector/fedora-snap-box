@@ -15,6 +15,12 @@ fi
 # 2. Ensure snap-confine private tmp directory exists
 install -d -m 0700 /tmp/snap-private-tmp 2>/dev/null || true
 
+# 2b. Expose host kernel modules read-only (needed by tools/snaps calling modprobe)
+if [ -d /mnt/host/lib/modules ] && [ -d /lib/modules ] && ! mountpoint -q /lib/modules 2>/dev/null; then
+    mount --bind /mnt/host/lib/modules /lib/modules 2>/dev/null && \
+        mount -o remount,ro,bind /lib/modules 2>/dev/null || true
+fi
+
 # 3. Align snap file contexts with active container SELinux MCS categories
 ctx=$(ls -Zd /root 2>/dev/null | awk '{print $1}')
 if [ -n "$ctx" ]; then
