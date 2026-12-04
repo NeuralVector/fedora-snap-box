@@ -28,6 +28,9 @@ fi
 preload_cfg=$(in_container_root "cat /etc/ld.so.preload" 2>/dev/null || echo "")
 assert_contains "$preload_cfg" "/var/lib/snapd/snap-container-shim.so" "/etc/ld.so.preload configures shim"
 
+shim_high_glibc=$(grep -aoE 'GLIBC_2\.(2[0-9]|3[0-9]|4[0-9])' /var/lib/snapd/snap-container-shim.so 2>/dev/null || true)
+assert_eq "$shim_high_glibc" "" "Preload shim avoids >= GLIBC_2.20 symbols (compatible with legacy core/core18/core20 snaps)"
+
 # 2. Strict binary scoping: non-snap binaries see real /proc/1/ns/mnt; snap-confine sees self
 scope_out=$(in_container_root '
     real_p1=$(readlink /proc/1/ns/mnt)

@@ -87,6 +87,13 @@ else
     skip_test "No classic snap (gh/cmake/rustup) installed; skipping classic snap runtime checks"
 fi
 
+# 4b. Legacy core (glibc 2.23) snap compatibility check if installed
+if in_container_root "snap list anta-i7z >/dev/null 2>&1"; then
+    core_snap_out=$(in_container_user "anta-i7z.run --help 2>&1" || true)
+    assert_not_contains "$core_snap_out" "GLIBC_" "Legacy 'core' snap 'anta-i7z' loads preload shim without GLIBC version mismatch"
+    assert_contains "$core_snap_out" "i7z" "Legacy 'core' snap 'anta-i7z.run --help' runs cleanly"
+fi
+
 # 5. App helper scripts (--help & --status)
 for app_script in \
     "$REPO_DIR/scripts/apps/setup-btop-snap.sh" \

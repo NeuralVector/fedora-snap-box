@@ -23,7 +23,7 @@ RUN BUILD_DEPS="" && \
     dnf install -y --setopt=zchunk=False $PREINSTALLED_PACKAGES $BUILD_DEPS && \
     mkdir -p /usr/local/lib64 /var/lib/snapd && \
     gcc -shared -fPIC -O2 -Wall -Wextra -Werror \
-        /tmp/snap-container-shim.c -o /usr/local/lib64/snap-container-shim.so -ldl && \
+        /tmp/snap-container-shim.c -o /usr/local/lib64/snap-container-shim.so && \
     install -m 0755 /usr/local/lib64/snap-container-shim.so /var/lib/snapd/snap-container-shim.so && \
     chmod 0755 /usr/local/lib64/snap-container-shim.so && \
     rm -f /tmp/snap-container-shim.c && \
