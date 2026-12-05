@@ -12,7 +12,8 @@ if [ -f /usr/local/lib64/snap-container-shim.so ]; then
     fi
 fi
 
-# 2. Ensure snap-confine private tmp directory exists
+# 2. Ensure /tmp sticky permissions and snap-confine private tmp directory
+chmod 1777 /tmp 2>/dev/null || true
 install -d -m 0700 /tmp/snap-private-tmp 2>/dev/null || true
 
 # 2b. Expose host kernel modules read-only (needed by tools/snaps calling modprobe)

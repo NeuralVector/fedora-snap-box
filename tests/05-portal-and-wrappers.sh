@@ -51,6 +51,30 @@ assert_eq "$override_root_uid" "0" "CONTAINER_USER=root overrides non-root calle
 piped_echo=$(as_host_user 'printf "piped-ok\n" | enter-container cat' 2>/dev/null || true)
 assert_eq "$piped_echo" "piped-ok" "enter-container preserves stdin pipe for existing container users"
 
+# 1c. enter-container translates host-only executable paths to /mnt/host/...
+host_cmd_file="/home/$HOST_USER/.fsb_host_cmd_test_$$.sh"
+cleanup_host_cmd_test() { rm -f "$host_cmd_file"; }
+trap cleanup_host_cmd_test EXIT
+cat << 'EHOSTCMD' > "$host_cmd_file"
+#!/bin/bash
+printf "HOST_CMD_OK|%s|%s\n" "$0" "$(pwd)"
+EHOSTCMD
+chmod 0755 "$host_cmd_file"
+[ "$(id -u)" -eq 0 ] && chown "$HOST_UID:$HOST_GID" "$host_cmd_file"
+
+abs_host_out=$(as_host_user "enter-container '$host_cmd_file'" 2>/dev/null || true)
+assert_contains "$abs_host_out" "HOST_CMD_OK|/mnt/host$host_cmd_file|" "enter-container translates host absolute executable path to /mnt/host"
+
+rel_host_out=$(as_host_user "cd '/home/$HOST_USER' && enter-container './$(basename "$host_cmd_file")'" 2>/dev/null || true)
+assert_contains "$rel_host_out" "|/mnt/host/var/home/$HOST_USER" "enter-container translates relative ./executable to /mnt/host workdir"
+assert_contains "$rel_host_out" "$(basename "$host_cmd_file")" "enter-container executes relative ./executable from host workdir"
+
+ctr_bin_check=$(as_host_user "enter-container /usr/bin/bash -c 'test -f /etc/snap-container-env && echo CTR_OK'" 2>/dev/null || true)
+assert_eq "$ctr_bin_check" "CTR_OK" "enter-container leaves container-native absolute binaries untouched"
+
+cleanup_host_cmd_test
+trap - EXIT
+
 decline_rc=0
 decline_out=$(printf 'n\n' | CONTAINER_USER=62998:62998 enter-container id 2>&1) || decline_rc=$?
 assert_contains "$decline_out" "does not exist in container" "enter-container prompts when container UID/GID is missing"

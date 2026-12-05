@@ -201,6 +201,63 @@ if [ -z "$WORKDIR" ]; then
     [ "$REQ_UID" -eq 0 ] && WORKDIR="/root" || WORKDIR="/home/$REQ_NAME"
 fi
 
+resolve_host_cmd_path() {
+    local orig="$1"
+    [[ "$orig" == */* ]] || return 0
+    [[ "$orig" == /mnt/host/* ]] && return 0
+    [ -e "$orig" ] || return 0
+
+    local host_abs host_pwd
+    host_abs=$(readlink -f -- "$orig" 2>/dev/null || printf '%s' "$orig")
+    host_pwd=$(pwd -P 2>/dev/null || printf '%s' "$PWD")
+
+    if [[ "$orig" == /* ]]; then
+        local resolved
+        resolved=$(podman --remote --url "$SOCKET" exec "$CONTAINER" bash -c '
+            orig="$1"
+            habs="$2"
+            if [ -e "$orig" ]; then
+                printf "%s\n" "$orig"
+            elif [ -e "/mnt/host$orig" ]; then
+                printf "/mnt/host%s\n" "$orig"
+            elif [ -e "/mnt/host$habs" ]; then
+                printf "/mnt/host%s\n" "$habs"
+            else
+                printf "%s\n" "$orig"
+            fi
+        ' _ "$orig" "$host_abs" 2>/dev/null || printf '%s' "$orig")
+        CMD_ARG0="$resolved"
+    else
+        local check_res
+        check_res=$(podman --remote --url "$SOCKET" exec --workdir "$WORKDIR" "$CONTAINER" bash -c '
+            orig="$1"
+            hpwd="$2"
+            habs="$3"
+            if [ -e "$orig" ]; then
+                printf "KEEP|\n"
+            elif [ -d "/mnt/host$hpwd" ] && [ -e "/mnt/host$hpwd/$orig" ]; then
+                printf "CWD|/mnt/host%s\n" "$hpwd"
+            elif [ -e "/mnt/host$habs" ]; then
+                printf "ABS|/mnt/host%s\n" "$habs"
+            else
+                printf "KEEP|\n"
+            fi
+        ' _ "$orig" "$host_pwd" "$host_abs" 2>/dev/null || printf 'KEEP|')
+        local mode="${check_res%%|*}"
+        local val="${check_res#*|}"
+        case "$mode" in
+            CWD) WORKDIR="$val" ;;
+            ABS) CMD_ARG0="$val" ;;
+        esac
+    fi
+}
+
+if [ $# -gt 0 ]; then
+    CMD_ARG0="$1"
+    resolve_host_cmd_path "$1"
+    set -- "$CMD_ARG0" "${@:2}"
+fi
+
 ENV_ARGS=(
     -e "LANG=C.UTF-8"
     -e "LC_ALL=C.UTF-8"
