@@ -23,17 +23,17 @@ sys_struct=$(in_container_root '
     [ -x /usr/local/bin/systemctl-wrapper.sh ] || exit 1
     [ -L /usr/bin/systemctl ] && [ -L /usr/local/bin/systemctl ] || exit 2
     [ -x /usr/bin/systemctl.orig ] && head -c 4 /usr/bin/systemctl.orig | grep -qa "ELF" || exit 3
-    grep -q "SYSTEMD_IGNORE_CHROOT" /etc/sudoers.d/99-wheel-nopasswd || exit 4
+    grep -q "SYSTEMD_IGNORE_CHROOT" /etc/sudoers.d/99-snap-box-sudo || exit 4
     echo "SYS_STRUCT_OK"
 ' 2>&1 || true)
 assert_contains "$sys_struct" "SYS_STRUCT_OK" "systemctl wrapper symlinks, .orig binary, and sudoers env_keep are intact"
 
-# 2. systemctl works cleanly under sudo even without SYSTEMD_IGNORE_CHROOT in caller env
-sys_state=$(in_container_user "sudo env -u SYSTEMD_IGNORE_CHROOT /usr/bin/systemctl is-system-running 2>&1" || true)
+# 2. sudo preserves SYSTEMD_IGNORE_CHROOT via env_keep while talking to host PID 1
+sys_state=$(in_container_root "env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin SYSTEMD_IGNORE_CHROOT=1 sudo /usr/bin/systemctl.orig is-system-running 2>&1" || true)
 if [ "$sys_state" = "running" ] || [ "$sys_state" = "degraded" ]; then
-    pass_test "sudo systemctl reaches host PID 1 without SYSTEMD_IGNORE_CHROOT ($sys_state)"
+    pass_test "sudo preserves SYSTEMD_IGNORE_CHROOT to reach host PID 1 ($sys_state)"
 else
-    fail_test "sudo systemctl failed to talk to host systemd (got '$sys_state')"
+    fail_test "sudo failed to preserve SYSTEMD_IGNORE_CHROOT for host systemd (got '$sys_state')"
 fi
 
 # 3. argv[0] forwarding check (symlink /usr/bin/reboot -> ../bin/systemctl preserves argv[0])

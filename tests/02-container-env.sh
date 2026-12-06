@@ -53,12 +53,13 @@ host_rt_id=$(stat -c '%d:%i' "/run/user/$HOST_UID")
 cont_rt_id=$(in_container_user "stat -c '%d:%i' \"/run/user/$HOST_UID\"" 2>/dev/null || echo "err")
 assert_eq "$cont_rt_id" "$host_rt_id" "Container /run/user/$HOST_UID shares exact host mount ($host_rt_id)"
 
-# 6. UID/GID parity & passwordless sudo
+# 6. UID/GID parity & sudo password requirement
 cont_uid=$(in_container_user "id -u")
 cont_gid=$(in_container_user "id -g")
 assert_eq "$cont_uid" "$HOST_UID" "Container UID matches host UID ($HOST_UID)"
 assert_eq "$cont_gid" "$HOST_GID" "Container GID matches host GID ($HOST_GID)"
-assert_cmd "Container user has passwordless sudo" in_container_user "sudo -n true"
+assert_cmd "Container user is in wheel group" in_container_user "id -nG | grep -qw wheel"
+assert_fail "Container sudo requires password (sudo -n fails)" in_container_user "sudo -n true"
 
 # 7. Preinstalled ncurses / terminfo support (prevents TUI snap setupterm crash)
 colors=$(in_container_user "TERM=xterm-256color tput colors" 2>/dev/null || echo "0")

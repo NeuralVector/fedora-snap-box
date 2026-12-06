@@ -46,7 +46,7 @@ COPY --chown=root:root files/container/ /
 RUN chmod 0644 /etc/environment /etc/ld.so.preload /etc/snap-container-env \
                /etc/profile.d/snapd.sh /etc/profile.d/xdg-runtime-dir.sh \
                /etc/rpm/macros.snap-box && \
-    chmod 0440 /etc/sudoers.d/99-wheel-nopasswd && \
+    chmod 0440 /etc/sudoers.d/99-snap-box-sudo && \
     chmod 0755 /usr/local/bin/xdg-open \
                /usr/local/bin/flatpak-spawn \
                /usr/local/bin/load_policy \

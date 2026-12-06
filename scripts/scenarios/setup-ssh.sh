@@ -282,7 +282,7 @@ Host $CONTAINER_NAME
     StrictHostKeyChecking accept-new
     UserKnownHostsFile $HOST_KNOWN_HOSTS
 
-Match originalhost $CONTAINER_NAME exec "bash -c '(echo >/dev/tcp/127.0.0.1/$SSH_PORT) >/dev/null 2>&1 || { [ -e /.flatpak-info ] && /app/bin/host-spawn enter-container sudo /usr/local/bin/snap-box-sshd-ensure </dev/null >/dev/null 2>&1 || enter-container sudo /usr/local/bin/snap-box-sshd-ensure </dev/null >/dev/null 2>&1; }'"
+Match originalhost $CONTAINER_NAME exec "bash -c '(echo >/dev/tcp/127.0.0.1/$SSH_PORT) >/dev/null 2>&1 || { [ -e /.flatpak-info ] && /app/bin/host-spawn env CONTAINER_USER=root enter-container /usr/local/bin/snap-box-sshd-ensure </dev/null >/dev/null 2>&1 || CONTAINER_USER=root enter-container /usr/local/bin/snap-box-sshd-ensure </dev/null >/dev/null 2>&1; }'"
     HostName 127.0.0.1
     Port $SSH_PORT
 $MARKER_END

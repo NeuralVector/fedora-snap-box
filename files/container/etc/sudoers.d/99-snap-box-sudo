@@ -1,2 +1,1 @@
 Defaults env_keep += "SYSTEMD_IGNORE_CHROOT"
-%wheel ALL=(ALL) NOPASSWD: ALL
