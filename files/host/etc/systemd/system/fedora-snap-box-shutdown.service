@@ -9,6 +9,7 @@ RemainAfterExit=yes
 EnvironmentFile=-/etc/fedora-snap-box.conf
 ExecStart=/bin/true
 ExecStop=-/usr/bin/podman stop --ignore -t 5 ${CONTAINER_NAME}
+ExecStop=-/bin/bash -c 'cid=$(/usr/bin/podman inspect -f "{{.Id}}" "${CONTAINER_NAME}" 2>/dev/null || true); if [ -n "$cid" ] && [ -f "/sys/fs/cgroup/machine.slice/libpod-conmon-${cid}.scope/cgroup.procs" ]; then st=$(/usr/bin/podman inspect -f "{{.State.Status}}" "${CONTAINER_NAME}" 2>/dev/null || true); [ "$st" != "running" ] && xargs -r kill -KILL < "/sys/fs/cgroup/machine.slice/libpod-conmon-${cid}.scope/cgroup.procs" 2>/dev/null || true; fi'
 
 [Install]
 WantedBy=multi-user.target

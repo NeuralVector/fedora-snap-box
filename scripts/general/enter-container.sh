@@ -128,6 +128,16 @@ probe_user_in_container() {
     local req_uid="$1"
     local req_gid="$2"
     podman --remote --url "$SOCKET" exec "$CONTAINER" bash -c '
+        if [ "$1" -ge 1000 ] && mountpoint -q "/mnt/host/run/user/$1" 2>/dev/null; then
+            c_dev=$(stat -c "%d" "/run/user/$1" 2>/dev/null || true)
+            h_dev=$(stat -c "%d" "/mnt/host/run/user/$1" 2>/dev/null || true)
+            if [ "$c_dev" != "$h_dev" ]; then
+                mountpoint -q "/run/user/$1" 2>/dev/null && umount -l "/run/user/$1" 2>/dev/null || true
+                mkdir -p "/run/user/$1"
+                mount --rbind "/mnt/host/run/user/$1" "/run/user/$1" 2>/dev/null && \
+                    mount --make-rslave "/run/user/$1" 2>/dev/null || true
+            fi
+        fi
         pw=$(getent passwd "$1" 2>/dev/null || true)
         gr=$(getent group "$2" 2>/dev/null || true)
         if [ -n "$pw" ]; then

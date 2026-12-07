@@ -51,7 +51,7 @@ assert_cmd "fedora-snap-box-shutdown.service is active" \
 for dropin in \
     /etc/systemd/system/libpod-conmon-.scope.d/10-stop-order.conf \
     /etc/systemd/system/libpod-.scope.d/10-stop-order.conf; do
-    if [ -f "$dropin" ] && grep -q "After=fedora-snap-box-shutdown.service" "$dropin"; then
+    if [ -f "$dropin" ] && grep -q "Before=fedora-snap-box-shutdown.service" "$dropin"; then
         pass_test "Systemd drop-in present: $dropin"
     else
         fail_test "Missing or incomplete systemd drop-in: $dropin"

@@ -70,15 +70,26 @@ if [ "$healed_mounts" -eq 1 ] && [ -x /usr/local/bin/systemctl ]; then
     /usr/local/bin/systemctl daemon-reload >/dev/null 2>&1 || true
 fi
 
-# 5. Ensure /run/user/<uid> directories exist with 0700 permissions (skip if host-mounted)
+# 5. Keep /run/user/<uid> synced with host runtime mount (or create 0700 fallback)
 for u in /home/*; do
     if [ -d "$u" ]; then
         uid=$(stat -c '%u' "$u" 2>/dev/null || true)
         gid=$(stat -c '%g' "$u" 2>/dev/null || true)
-        if [ -n "$uid" ] && [ "$uid" -ge 1000 ] && [ ! -d "/run/user/$uid" ]; then
-            mkdir -p "/run/user/$uid"
-            chown "$uid:$gid" "/run/user/$uid"
-            chmod 0700 "/run/user/$uid"
+        if [ -n "$uid" ] && [ "$uid" -ge 1000 ]; then
+            if mountpoint -q "/mnt/host/run/user/$uid" 2>/dev/null; then
+                c_dev=$(stat -c '%d' "/run/user/$uid" 2>/dev/null || true)
+                h_dev=$(stat -c '%d' "/mnt/host/run/user/$uid" 2>/dev/null || true)
+                if [ "$c_dev" != "$h_dev" ]; then
+                    mountpoint -q "/run/user/$uid" 2>/dev/null && umount -l "/run/user/$uid" 2>/dev/null || true
+                    mkdir -p "/run/user/$uid"
+                    mount --rbind "/mnt/host/run/user/$uid" "/run/user/$uid" 2>/dev/null && \
+                        mount --make-rslave "/run/user/$uid" 2>/dev/null || true
+                fi
+            elif [ ! -d "/run/user/$uid" ]; then
+                mkdir -p "/run/user/$uid"
+                chown "$uid:$gid" "/run/user/$uid"
+                chmod 0700 "/run/user/$uid"
+            fi
         fi
     fi
 done
